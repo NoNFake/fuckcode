@@ -157,6 +157,6 @@ test("shows what the workspace's limits leave and why a refused turn stopped", a
   setup.mockInput.pressEnter()
   await setup.waitForFrame((frame) => frame.includes("Search models") && frame.includes("favorite ctrl+f"))
   const picker = setup.captureCharFrame()
-  expect(picker).not.toContain("usage ctrl+u")
-  expect(picker).not.toContain("per 1M")
+  expect(picker).toContain("usage ctrl+u")
+  expect(picker).toContain("per 1M")
 })

@@ -31,6 +31,8 @@ import { formatDollars, usageLevel } from "../util/usage-limits"
 import { intelligenceLevel, intelligenceScore } from "./model-intelligence"
 import { useTheme } from "../context/theme"
 
+const signInDefaults = new Map([["google-ai-plan", { modelID: "gemini-4-hydrogen", variant: "high" }]])
+
 const CONFIG_NAMES = ["opencode.json", "opencode.jsonc", "fuckcode.json", "fuckcode.jsonc"]
 
 function configFile() {
@@ -54,7 +56,24 @@ function saveLlamacppURL(url: string) {
   writeFileSync(file, updated.endsWith("\n") ? updated : `${updated}\n`)
 }
 
-export function DialogModel(props: { providerID?: string }) {
+/** After a sign-in: selects the provider's recommended model, or lists the models the integration just connected. */
+export function openAfterSignIn(
+  local: ReturnType<typeof useLocal>,
+  dialog: ReturnType<typeof useDialog>,
+  integrationID?: string,
+) {
+  const preset = integrationID ? signInDefaults.get(integrationID) : undefined
+  const model = integrationID && preset ? { providerID: integrationID, modelID: preset.modelID } : undefined
+  if (!preset || !model || !local.model.available(model)) {
+    dialog.replace(() => <DialogModel integrationID={integrationID} />)
+    return
+  }
+  local.model.set(model, { recent: true })
+  if (local.model.variant.list().includes(preset.variant)) local.model.variant.set(preset.variant)
+  dialog.clear()
+}
+
+export function DialogModel(props: { integrationID?: string }) {
   const local = useLocal()
   const dialog = useDialog()
   const newDesigns = useNewDesigns()
@@ -77,14 +96,14 @@ export function DialogModel(props: { providerID?: string }) {
 
   function connect() {
     dialog.replace(() => (
-      <DialogIntegration onConnected={(providerID) => dialog.replace(() => <DialogModel providerID={providerID} />)} />
+      <DialogIntegration onConnected={(integrationID) => openAfterSignIn(local, dialog, integrationID)} />
     ))
   }
 
   return (
     <Show
-      when={newDesigns() && !connected() && !props.providerID}
-      fallback={<DialogConnectedModels providerID={props.providerID} onSelect={select} onConnect={connect} />}
+      when={newDesigns() && !connected() && !props.integrationID}
+      fallback={<DialogConnectedModels integrationID={props.integrationID} onSelect={select} onConnect={connect} />}
     >
       <DialogFreeModels onSelect={select} onConnect={connect} />
     </Show>
@@ -92,7 +111,8 @@ export function DialogModel(props: { providerID?: string }) {
 }
 
 function DialogConnectedModels(props: {
-  providerID?: string
+  // Lists only the models of this integration's providers, such as OpenCode's workspace and OpenCode Go.
+  integrationID?: string
   onSelect: (providerID: string, modelID: string) => void
   onConnect: () => void
 }) {
@@ -154,7 +174,7 @@ function DialogConnectedModels(props: {
   }
   // OpenCode's own free models get their own group at the end of the list instead of joining "OpenCode".
   const freeGroup = (model: ModelInfo) =>
-    newDesigns() && !props.providerID && model.providerID === "opencode" && isFreeModel(model)
+    newDesigns() && !props.integrationID && model.providerID === "opencode" && isFreeModel(model)
 
   const connected = useConnected()
   const providers = createMemo(
@@ -162,11 +182,53 @@ function DialogConnectedModels(props: {
   )
   const models = createMemo(() => data.location.model.list(location.ref) ?? [])
 
-  const showExtra = createMemo(() => connected() && !props.providerID)
+  const showExtra = createMemo(() => connected() && !props.integrationID)
+
+  // Built apart from the query so that typing reuses the same options and the list keeps its rows instead of
+  // rebuilding one per model on every key.
+  const modelOptions = createMemo(() =>
+    sortModelOptions(
+      models()
+        .filter((model) => model.status !== "deprecated")
+        .filter(
+          (model) =>
+            !props.integrationID ||
+            model.providerID === props.integrationID ||
+            providers().get(model.providerID)?.integrationID === props.integrationID,
+        )
+        // A model's faster and slower speeds are chosen with the speed selector.
+        .filter((model) => !local.model.isSpeed({ providerID: model.providerID, modelID: model.id }))
+        .map((model) => {
+          const provider = providers().get(model.providerID)
+          const value = { providerID: model.providerID, modelID: model.id }
+          const favorite = isFavorite(value)
+          return {
+            value,
+            providerID: model.providerID,
+            providerName: provider?.name ?? model.providerID,
+            title: model.name,
+            releaseDate: model.time.released,
+            description: newDesigns() ? undefined : favorite ? "(Favorite)" : undefined,
+            category: connected() ? (freeGroup(model) ? "Free" : (provider?.name ?? model.providerID)) : undefined,
+            footer: trailing(model, favorite),
+            // Search results name the provider inline. The trailing slot keeps the favorite marker instead of
+            // falling back to the provider name.
+            searchDescription: newDesigns() ? (provider?.name ?? model.providerID) : undefined,
+            searchFooter: newDesigns() ? (trailing(model, favorite) ?? "") : undefined,
+            free: isFreeModel(model),
+            detail: () => <ModelDetail model={model} usage={usage(model)} />,
+            onSelect() {
+              props.onSelect(model.providerID, model.id)
+            },
+          }
+        }),
+      connected(),
+    ),
+  )
 
   const options = createMemo(() => {
     const needle = query().trim()
-    const showSections = showExtra() && needle.length === 0
+    const showSections = showExtra()
     const favorites = connected() ? (newDesigns() ? favoritesAtOpen : local.model.favorite()) : []
     const recents = local.model.recent()
 
@@ -202,49 +264,19 @@ function DialogConnectedModels(props: {
       "Recent",
     )
 
-    const modelOptions = sortModelOptions(
-      models()
-        .filter((model) => model.status !== "deprecated")
-        .filter((model) => (props.providerID ? model.providerID === props.providerID : true))
-        .map((model) => {
-          const provider = providers().get(model.providerID)
-          const value = { providerID: model.providerID, modelID: model.id }
-          const favorite = isFavorite(value)
-          return {
-            value,
-            providerID: model.providerID,
-            providerName: provider?.name ?? model.providerID,
-            title: model.name,
-            releaseDate: model.time.released,
-            description: newDesigns() ? undefined : favorite ? "(Favorite)" : undefined,
-            category: connected() ? (freeGroup(model) ? "Free" : (provider?.name ?? model.providerID)) : undefined,
-            footer: trailing(model, favorite),
-            free: isFreeModel(model),
-            detail: () => <ModelDetail model={model} usage={usage(model)} />,
-            onSelect() {
-              props.onSelect(model.providerID, model.id)
-            },
-          }
-        })
-        .filter((option) => {
-          if (!showSections) return true
-          if (
-            favorites.some(
-              (item) => item.providerID === option.value.providerID && item.modelID === option.value.modelID,
-            )
-          )
-            return false
-          if (
-            recents.some((item) => item.providerID === option.value.providerID && item.modelID === option.value.modelID)
-          )
-            return false
-          return true
-        }),
-      connected(),
-    )
+    const listed = modelOptions().filter((option) => {
+      if (!showSections) return true
+      if (
+        favorites.some((item) => item.providerID === option.value.providerID && item.modelID === option.value.modelID)
+      )
+        return false
+      if (recents.some((item) => item.providerID === option.value.providerID && item.modelID === option.value.modelID))
+        return false
+      return true
+    })
 
     const llamacppOptions =
-      !props.providerID || props.providerID === "llamacpp"
+      !props.integrationID || props.integrationID === "llamacpp"
         ? [
             {
               value: { providerID: "llamacpp", modelID: "__configure_url__" },
@@ -276,7 +308,7 @@ function DialogConnectedModels(props: {
     if (needle) {
       const results = prioritizeFavorites(
         sortModelOptions(
-          fuzzysort.go(needle, modelOptions, { keys: ["title", "category"] }).map((item) => item.obj),
+          fuzzysort.go(needle, modelOptions(), { keys: ["title", "category"] }).map((item) => item.obj),
           false,
         ),
         favoritePriority,
@@ -284,33 +316,26 @@ function DialogConnectedModels(props: {
       const llamacppMatches = llamacppOptions.filter((option) =>
         option.title.toLowerCase().includes(needle.toLowerCase()),
       )
-      // Search results name the provider inline. Without a category, the trailing slot keeps the favorite marker
-      // instead of falling back to the provider name.
-      if (!newDesigns()) return [...results, ...llamacppMatches]
-      return [
-        ...results.map((option) => ({ ...option, description: option.providerName, category: undefined })),
-        ...llamacppMatches,
-      ]
+      return [...results, ...llamacppMatches]
     }
 
-    if (!connected()) return prioritizeFavorites(modelOptions, favoritePriority)
+    if (!connected()) return prioritizeFavorites(listed, favoritePriority)
 
     return [
       ...favoriteOptions,
       ...recentOptions,
-      ...modelOptions.filter((option) => option.category !== "Free"),
-      ...modelOptions.filter((option) => option.category === "Free"),
+      ...listed.filter((option) => option.category !== "Free"),
+      ...listed.filter((option) => option.category === "Free"),
       ...llamacppOptions,
     ]
   })
 
-  const provider = createMemo(() => (props.providerID ? providers().get(props.providerID) : undefined))
-
-  const title = createMemo(() => {
-    const value = provider()
-    if (!value) return "Select model"
-    return value.name
-  })
+  const title = createMemo(
+    () =>
+      (props.integrationID &&
+        data.location.integration.list(location.ref)?.find((item) => item.id === props.integrationID)?.name) ||
+      "Select model",
+  )
 
   return (
     <DialogSelect<ReturnType<typeof options>[number]["value"]>
@@ -349,7 +374,7 @@ function DialogConnectedModels(props: {
       flat={true}
       skipFilter={true}
       title={title()}
-      current={local.model.current()}
+      current={local.model.standard()}
     />
   )
 }

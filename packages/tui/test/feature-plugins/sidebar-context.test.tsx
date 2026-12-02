@@ -20,6 +20,7 @@ function context(options?: { cost?: number; tokens?: number }) {
                   {
                     id: "message",
                     type: "assistant",
+                    content: [],
                     model: { providerID: "provider", id: "model" },
                     tokens: {
                       input: options.tokens,
