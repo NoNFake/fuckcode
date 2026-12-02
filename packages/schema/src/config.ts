@@ -95,6 +95,9 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   }),
   pentest: Schema.Struct({
     enabled: Schema.Boolean.pipe(optional).annotate({ description: "Enable pentest sandbox mode" }),
+    sandbox: Schema.Boolean.pipe(optional).annotate({
+      description: "Run pentest_shell inside an isolated nft network sandbox (default: true)",
+    }),
     scope: Schema.Struct({
       domains: Schema.Array(Schema.String).pipe(optional).annotate({
         description: "Allowed domains for DNS whitelist",
@@ -109,6 +112,9 @@ export class Info extends Schema.Class<Info>("Config.Info")({
     }).pipe(optional).annotate({ description: "Target scope for network isolation" }),
     sandboxTimeout: Schema.Number.pipe(optional).annotate({ description: "Sandbox timeout in milliseconds" }),
     evidenceDir: Schema.String.pipe(optional).annotate({ description: "Directory for evidence storage" }),
+    proxy: Schema.String.pipe(optional).annotate({
+      description: "HTTP/HTTPS proxy URL for pentest tools (e.g. http://127.0.0.1:8080 for Burp Suite)",
+    }),
     oob: Schema.Struct({
       server: Schema.String.pipe(optional).annotate({
         description: "Comma-separated interactsh servers (default: public oast.pro and friends)",

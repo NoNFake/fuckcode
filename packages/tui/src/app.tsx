@@ -71,6 +71,8 @@ import { DialogStatus } from "./component/dialog-status"
 import { DialogConfig } from "./component/dialog-config"
 import { DialogDebug } from "./component/dialog-debug"
 import { DialogEco } from "./component/dialog-eco"
+import { DialogFindings } from "./component/dialog-findings"
+import { DialogScope } from "./component/dialog-scope"
 import { DialogVerify } from "./component/dialog-verify"
 import { Background, hasBackgroundImage } from "./component/background"
 import { verify } from "./util/verify"
@@ -810,6 +812,26 @@ function App() {
         slash: { name: "eco" },
         run: () => {
           dialog.replace(() => <DialogEco />)
+        },
+      },
+      {
+        name: "app.findings",
+        title: "View pentest findings & knowledge",
+        category: "System",
+        palette: true as const,
+        slash: { name: "findings" },
+        run: () => {
+          dialog.replace(() => <DialogFindings />)
+        },
+      },
+      {
+        name: "app.scope",
+        title: "Manage pentest scope, sandbox & proxy",
+        category: "System",
+        palette: true as const,
+        slash: { name: "scope" },
+        run: () => {
+          dialog.replace(() => <DialogScope />)
         },
       },
       {

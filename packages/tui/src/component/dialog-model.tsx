@@ -43,7 +43,7 @@ const SORT_LABELS: Record<SortMode, string> = {
 
 const CONFIG_NAMES = ["opencode.json", "opencode.jsonc", "fuckcode.json", "fuckcode.jsonc"]
 
-function configFile() {
+export function configFile() {
   for (const name of CONFIG_NAMES) {
     const file = path.join(Global.Path.config, name)
     if (existsSync(file)) return file

@@ -11,6 +11,7 @@ import { EcoMetrics } from "@opencode/core/util/eco-metrics"
 import { verify } from "../../util/verify"
 import { createGoal, GoalStatus } from "./goal"
 import { busyCounts, busyTab } from "../../routes/session/composer/tabs"
+import { useDataOptional } from "../../context/data"
 
 const money = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -54,7 +55,21 @@ export function PromptFooter(props: {
     ].filter((item): item is string => Boolean(item))
   })
   const live = createMemo(() => [scripts(), subagents(), shells()].filter((item): item is string => Boolean(item)))
+  const data = useDataOptional()
   const goal = createGoal(props.context, () => props.sessionID)
+  const pentest = createMemo(() => {
+    type PentestEntry = { enabled?: boolean; proxy?: string; scope?: { domains?: readonly string[]; cidrs?: readonly string[] } }
+    const entries = data?.location.config.list(props.context.location) ?? []
+    const last = entries.findLast(
+      (entry) => entry.type === "document" && Boolean((entry.info as { pentest?: PentestEntry }).pentest),
+    )
+    const current = last?.type === "document" ? (last.info as { pentest?: PentestEntry }).pentest : undefined
+    const enabled =
+      process.env.FUCKCODE_PENTEST === "1" || process.env.FUCKCODE_PENTEST === "true" || current?.enabled === true
+    if (!enabled) return
+    const targets = [...(current?.scope?.domains ?? []), ...(current?.scope?.cidrs ?? [])]
+    return { targets, proxy: Boolean(current?.proxy) }
+  })
   const saved = createMemo(() => {
     if (!props.sessionID) return 0
     let total = 0
@@ -133,6 +148,22 @@ export function PromptFooter(props: {
             </text>
           </Match>
         </Switch>
+        <Show when={props.showDetails && pentest()}>
+          {(info) => (
+            <text
+              fg={
+                info().targets.length > 0
+                  ? props.context.theme.text.feedback.info.base
+                  : props.context.theme.text.feedback.warning.base
+              }
+              wrapMode="none"
+              flexShrink={0}
+            >
+              🛡 SCOPE: {info().targets.length > 0 ? `${info().targets[0]}${info().targets.length > 1 ? ` (+${info().targets.length - 1})` : ""}` : "empty"}
+              {info().proxy ? " · proxy" : ""}
+            </text>
+          )}
+        </Show>
         <Show when={props.showDetails && saved() > 0}>
           <text
             fg={props.context.theme.text.feedback.success.base}
