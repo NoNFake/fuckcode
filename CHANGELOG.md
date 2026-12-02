@@ -23,6 +23,25 @@ Release notes in this repository are generated from git history, not hand-writte
 
 ## [Unreleased]
 
+## [2.0.5] - 2026-12-02
+
+### Added
+
+- An animated companion in the session sidebar and on the home screen, with idle, thinking, typing, alert, sleep and coffee states. The default character is a cat rendered in ASCII art.
+- `ctrl+s` in the model dialog cycles the model list sort mode.
+- Pentest tools run inside an isolated nft network sandbox by default. Set `pentest.sandbox` to `false` to run them directly.
+- `pentest.proxy` routes pentest traffic through an HTTP/HTTPS proxy, for example `http://127.0.0.1:8080` for Burp Suite.
+- `/scope` manages pentest targets, sandbox and proxy settings, and `/findings` lists pentest findings and knowledge.
+
+### Changed
+
+- Synced with upstream OpenCode dev (2.4.3): session engine, model discovery, MCP events, embeddings, desktop and TUI updates, and release tooling.
+
+### Fixed
+
+- Update checks fall back to the GitHub release redirect when the API is rate limited, instead of failing.
+- Installation URLs point at the `fuck-dev` branch instead of the stale upstream paths.
+
 ## [2.0.4] - 2026-11-11
 
 ### Added
