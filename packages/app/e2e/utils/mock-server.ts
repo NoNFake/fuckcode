@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test"
-import type { OpenCodeEvent, SessionMessageInfo } from "@opencode/client/promise"
+import type { OpenCodeEvent, AutomationInfo, SessionMessageInfo } from "@opencode/client/promise"
 import { Permission } from "@opencode/schema/permission"
+import { artifactKind, artifactMime } from "@opencode/util/artifact"
 import { Model } from "@opencode/schema/model"
 import { Worktree } from "@opencode/schema/worktree"
 import { Effect, Layer, Option, Predicate, Schema } from "effect"
@@ -86,12 +87,15 @@ export interface MockServerConfig {
     items: SessionMessageInfo[]
     cursor?: string
   }
-  vcs?: { current: string; default: string } | ((directory: string) => { current: string; default: string })
+  vcs?: { current?: string; default: string } | ((directory: string) => { current?: string; default: string })
   branches?: (input: { directory: string; search?: string; limit?: number }) => string[] | Promise<string[]>
   // Initializes the mock project's VCS; without a handler this mutation answers 501.
   onVcsInit?: (input: { directory: string; provider?: string }) => void
-  vcsDiff?: unknown[] | ((input: { mode?: string }) => unknown[])
+  // `directory` is the requested `location[directory]`, such as an untracked folder the review opened.
+  /** `context` is the patch's lines of context, sent when the review asks for a large file's full patch. */
+  vcsDiff?: unknown[] | ((input: { mode?: string; directory: string; context?: string }) => unknown[])
   beforeMessagesResponse?: (input: { sessionID: string; before?: string }) => Promise<void>
+  beforeAgentsResponse?: () => Promise<void>
   onMessages?: (input: { sessionID: string; before?: string; phase: "start" | "end" }) => void
   message?: (sessionID: string, messageID: string) => SessionMessageInfo | undefined
   onMessage?: (input: { sessionID: string; messageID: string }) => void
@@ -120,9 +124,17 @@ export interface MockServerConfig {
   onMcpAction?: (input: { server: string; action: "connect" | "disconnect"; directory: string }) => void | MockMcpStatus
   // Starts an OAuth attempt (POST .../connect/oauth) and returns its authorization URL; the attempt then stays pending.
   // Without it, OAuth connects answer 501 MockUnsupported.
-  onIntegrationOAuth?: (input: { integrationID: string; directory: string; body: unknown }) => { url: string }
+  // `paste` starts a sign-in that also accepts the redirect URL pasted from the browser.
+  onIntegrationOAuth?: (input: { integrationID: string; directory: string; body: unknown }) => {
+    url: string
+    paste?: boolean
+  }
   // Answers status polls for an OAuth attempt; without it every attempt stays pending.
   onIntegrationOAuthStatus?: (attemptID: string) => "pending" | "complete"
+  // Accepts a pasted redirect URL (POST .../connect/oauth/:attemptID/complete). Without it, pastes answer 501.
+  onIntegrationOAuthComplete?: (input: { attemptID: string; body: unknown }) => void
+  // Returning true fails the next `/api/mcp/resource` listing with a 500.
+  mcpResourceFailures?: () => boolean
   // Runs on DELETE .../connect/oauth/:attemptID, which closes an OAuth attempt the dialog left.
   onIntegrationOAuthCancel?: (attemptID: string) => void
   plugins?: Resolvable<unknown[]>
@@ -133,12 +145,13 @@ export interface MockServerConfig {
   // and return the answer; by default it creates `<directory>/<name>`. A created directory joins the project's sandboxes.
   onWorktreeCreate?: (input: Schema.Json) => void | MockAnswer | Promise<void | MockAnswer>
   onWorktreeRemove?: (input: Worktree.RemoveInput) => void | Promise<void>
-  // POST /api/session keeps the client-reserved `id` and `location`. Return an answer to fail the attempt (1-based).
-  onSessionCreate?: (body: Schema.JsonObject, attempt: number) => void | MockAnswer
+  // POST /api/session keeps the client-reserved `id` and `location`. Return an answer to fail the attempt (1-based); the
+  // hook may hold the request.
+  onSessionCreate?: (body: Schema.JsonObject, attempt: number) => void | MockAnswer | Promise<void | MockAnswer>
   // Title of created sessions (default: the request's title, else "New session").
   createdSessionTitle?: string
   // Slash commands served by `/api/command`.
-  commands?: Resolvable<unknown[]>
+  commands?: unknown[] | ((directory: string) => unknown[])
   // Records POST /api/session/:id/command (204). Without it, commands answer 501 MockUnsupported.
   onCommand?: (input: { sessionID: string; body: unknown }) => void
   fileList?: (path: string) => unknown[] | Promise<unknown[]>
@@ -155,6 +168,8 @@ export interface MockServerConfig {
   generate?: (input: { sessionID: string; prompt: string }) => { text: string } | Promise<{ text: string }>
   onInboxChange?: (input: { sessionID: string; inboxID: string; action: "cancel" | "steer" | "queue" }) => void
   onBackground?: (input: { sessionID: string }) => void
+  // Serves `/api/experimental/automation*`; defaults to an empty list.
+  automations?: AutomationInfo[]
   // Serves the session-scoped persistent PTY routes and their connect WebSockets (`e2e/utils/persistent-pty.ts`).
   // Without it, the server has a working daemon and no terminals; `capability: false` makes the routes answer 503.
   persistentPty?: MockPersistentPtyConfig
@@ -679,13 +694,46 @@ function mockHandlers(
           const path = decodeURIComponent(new URL(ctx.request.url, "http://localhost").pathname.slice(13))
           const value = yield* Effect.promise(() => Promise.resolve(config.fileContent?.(path)))
 
-          if (Predicate.isString(value)) return HttpServerResponse.uint8Array(new TextEncoder().encode(value))
+          // Like the server, every read is a sandboxed download; media keeps its type so elements can play it.
+          const options = {
+            contentType: ["image", "audio", "video"].includes(artifactKind(path))
+              ? artifactMime(path)
+              : "application/octet-stream",
+            headers: {
+              "content-disposition": "attachment",
+              "content-security-policy": "default-src 'none'; img-src 'self'; media-src 'self'; sandbox",
+              "x-content-type-options": "nosniff",
+            },
+          }
+
+          if (Predicate.isString(value)) return HttpServerResponse.uint8Array(new TextEncoder().encode(value), options)
 
           // Like the server, stream base64 content as the bytes it encodes.
           return HttpServerResponse.uint8Array(
             value?.encoding === "base64"
               ? Buffer.from(value.content, "base64")
               : new TextEncoder().encode(value?.content ?? ""),
+            options,
+          )
+        }),
+      )
+      // Serves a listed skill's inline content as its SKILL.md.
+      .handleRaw("skillFile", (ctx) =>
+        Effect.sync(() => {
+          const path = `skill://${decodeURIComponent(new URL(ctx.request.url, "http://localhost").pathname.slice("/api/experimental/skill/".length)).replace("/file/", "/")}`
+
+          const skill = resolve(config.skills ?? []).find(
+            (item) => Predicate.hasProperty(item, "path") && item.path === path,
+          )
+
+          if (Predicate.hasProperty(skill, "content") && Predicate.isString(skill.content))
+            return HttpServerResponse.uint8Array(new TextEncoder().encode(skill.content))
+
+          return HttpServerResponse.jsonUnsafe(
+            // SAFETY: the server's wire body for a missing file, which the client decodes into its own error.
+            // oxlint-disable-next-line anti-slop-effect/no-manual-tagged-construction -- see SAFETY above
+            { _tag: "FileNotFoundError", path, message: `File not found: ${path}` },
+            { status: 404 },
           )
         }),
       )
@@ -720,7 +768,8 @@ function mockHandlers(
           const payload = Option.getOrElse(decodeJsonObject(input), () => ({}))
           const fields = Option.getOrUndefined(decodeSessionCreate(payload))
           state.sessionCreates += 1
-          const answer = config.onSessionCreate?.(payload, state.sessionCreates)
+          const attempt = state.sessionCreates
+          const answer = yield* Effect.promise(async () => config.onSessionCreate?.(payload, attempt))
 
           if (answer) return HttpServerResponse.jsonUnsafe(answer.body, { status: answer.status })
 
@@ -776,20 +825,23 @@ function mockHandlers(
           }),
         config: () => Effect.succeed(configEntries),
         reference: () => Effect.succeed({ location: location(config), data: [] }),
+        // `beforeAgentsResponse` holds the Location's agent list, as a cold Location does while its plugins activate.
         agent: (ctx) =>
-          Effect.succeed({
-            location: location(config, requestDirectory(config, ctx.request)),
-            data: [
-              {
-                id: "build",
-                name: "Build",
-                mode: "primary",
-                hidden: false,
-                request: { settings: {}, headers: {}, body: {} },
-                permissions: [],
-              },
-            ],
-          }),
+          Effect.promise(async () => config.beforeAgentsResponse?.()).pipe(
+            Effect.as({
+              location: location(config, requestDirectory(config, ctx.request)),
+              data: [
+                {
+                  id: "build",
+                  name: "Build",
+                  mode: "primary",
+                  hidden: false,
+                  request: { settings: {}, headers: {}, body: {} },
+                  permissions: [],
+                },
+              ],
+            }),
+          ),
         provider: () =>
           Effect.succeed({ location: location(config), data: currentProviders(resolve(config.provider)) }),
         model: () => Effect.succeed({ location: location(config), data: currentModels(resolve(config.provider)) }),
@@ -829,16 +881,15 @@ function mockHandlers(
             state.attempts.set(attemptID, created)
             const started = start({ integrationID: ctx.params.integrationID, directory, body: ctx.payload })
 
-            return {
-              location: location(config, directory),
-              data: {
-                attemptID,
-                url: started.url,
-                instructions: "",
-                mode: "auto",
-                time: { created, expires: created + 600_000 },
-              },
+            const data = {
+              attemptID,
+              url: started.url,
+              instructions: "",
+              mode: "auto",
+              time: { created, expires: created + 600_000 },
             }
+
+            return { location: location(config, directory), data: started.paste ? { ...data, paste: true } : data }
           })
         },
         integrationOAuthStatus: (ctx) =>
@@ -855,6 +906,15 @@ function mockHandlers(
               },
             })
           }),
+        integrationOAuthComplete: (ctx) => {
+          const complete = config.onIntegrationOAuthComplete
+
+          if (!complete) return unsupported("complete pasted OAuth sign-ins", "onIntegrationOAuthComplete")
+
+          return Effect.sync(() => complete({ attemptID: ctx.params.attemptID, body: ctx.payload })).pipe(
+            Effect.andThen(noContent),
+          )
+        },
         integrationOAuthCancel: (ctx) =>
           Effect.sync(() => config.onIntegrationOAuthCancel?.(ctx.params.attemptID)).pipe(Effect.andThen(noContent)),
         integrationConnectExternal: () => noContent,
@@ -866,10 +926,14 @@ function mockHandlers(
           ),
         credentialRemove: () => noContent,
         command: (ctx) =>
-          Effect.sync(() => ({
-            location: location(config, requestDirectory(config, ctx.request)),
-            data: resolve(config.commands ?? []),
-          })),
+          Effect.sync(() => {
+            const directory = requestDirectory(config, ctx.request)
+
+            return {
+              location: location(config, directory),
+              data: Predicate.isFunction(config.commands) ? config.commands(directory) : config.commands ?? [],
+            }
+          }),
         skill: () => Effect.sync(() => ({ location: location(config), data: resolve(config.skills ?? []) })),
         plugin: () => Effect.sync(() => ({ location: location(config), data: resolve(config.plugins ?? []) })),
         mcp: (ctx) =>
@@ -881,10 +945,14 @@ function mockHandlers(
         mcpConnect: (ctx) => mcpAction(ctx.params.server, "connect", ctx.request),
         mcpDisconnect: (ctx) => mcpAction(ctx.params.server, "disconnect", ctx.request),
         mcpResource: (ctx) =>
-          Effect.succeed({
-            location: location(config, requestDirectory(config, ctx.request)),
-            data: { resources: [], templates: [] },
-          }),
+          Effect.suspend(() =>
+            config.mcpResourceFailures?.()
+              ? Effect.fail(new MockInternal({ message: "MCP resource list failed" }))
+              : Effect.succeed({
+                  location: location(config, requestDirectory(config, ctx.request)),
+                  data: { resources: [], templates: [] },
+                }),
+          ),
         projectList: () =>
           Effect.sync(() => {
             if (config.projects) return resolve(config.projects)
@@ -905,6 +973,50 @@ function mockHandlers(
           Effect.sync(() => ({ location: location(config), data: resolve(config.websearchProviders ?? []) })),
         // No scenario signs in to an OpenCode Console workspace, so none has usage limits.
         usageLimits: () => Effect.succeed({ location: location(config), data: null }),
+        // No scenario turns on a feature flag, so every flag is off.
+        flagList: (ctx) =>
+          Effect.sync(() => ({ location: location(config, requestDirectory(config, ctx.request)), data: {} })),
+        // No scenario runs background jobs (Code Mode scripts or subagent work), so none is running.
+        jobList: () => Effect.succeed({ data: [] }),
+        automationList: (ctx) =>
+          Effect.sync(() => {
+            const list = config.automations ?? []
+            const filtered = ctx.query.sessionID ? list.filter((item) => item.sessionID === ctx.query.sessionID) : list
+
+            return { data: filtered }
+          }),
+        automationPause: (ctx) =>
+          Effect.suspend(() => {
+            const list = config.automations ?? []
+            const index = list.findIndex((item) => item.id === ctx.params.automationID)
+
+            if (index === -1) return Effect.fail(new MockNotFound({ message: `Automation not found: ${ctx.params.automationID}` }))
+            const updated: AutomationInfo = { ...list[index]!, status: "paused", time: { ...list[index]!.time, updated: Date.now() } }
+            list[index] = updated
+
+            return Effect.succeed({ data: updated })
+          }),
+        automationResume: (ctx) =>
+          Effect.suspend(() => {
+            const list = config.automations ?? []
+            const index = list.findIndex((item) => item.id === ctx.params.automationID)
+
+            if (index === -1) return Effect.fail(new MockNotFound({ message: `Automation not found: ${ctx.params.automationID}` }))
+            const updated: AutomationInfo = { ...list[index]!, status: "active", time: { ...list[index]!.time, updated: Date.now() } }
+            list[index] = updated
+
+            return Effect.succeed({ data: updated })
+          }),
+        automationDelete: (ctx) =>
+          Effect.suspend(() => {
+            const list = config.automations ?? []
+            const index = list.findIndex((item) => item.id === ctx.params.automationID)
+
+            if (index === -1) return Effect.fail(new MockNotFound({ message: `Automation not found: ${ctx.params.automationID}` }))
+            list.splice(index, 1)
+
+            return noContent
+          }),
         worktreeList: () =>
           Effect.sync(() => {
             if (config.worktrees) return resolve(config.worktrees)
@@ -998,7 +1110,11 @@ function mockHandlers(
           Effect.sync(() => ({
             location: location(config),
             data: Predicate.isFunction(config.vcsDiff)
-              ? config.vcsDiff({ mode: ctx.query.mode })
+              ? config.vcsDiff({
+                  mode: ctx.query.mode,
+                  directory: requestDirectory(config, ctx.request),
+                  context: ctx.query.context,
+                })
               : (config.vcsDiff ?? []),
           })),
         fsList: (ctx) =>
@@ -1193,9 +1309,11 @@ function mockHandlers(
                 ...Object.entries(config.sessionPermissions ?? {}).flatMap(([id, list]) =>
                   currentPermissions(list).length > 0 && status[id]?.type !== "idle" ? [id] : [],
                 ),
+                // Location elicitations (`sessionID: "global"`) belong to no Session.
                 ...resolve(config.forms ?? []).flatMap((form) =>
                   Predicate.isObject(form) &&
                   Predicate.isString(form.sessionID) &&
+                  form.sessionID !== "global" &&
                   status[form.sessionID]?.type !== "idle"
                     ? [form.sessionID]
                     : [],
@@ -1215,7 +1333,25 @@ function mockHandlers(
           }),
         sessionRemove: () => noContent,
         sessionShell: () => noContent,
-        sessionView: () => noContent,
+        sessionView: (ctx) =>
+          Effect.sync(() => {
+            const session = config.sessions.find((item) => item.id === ctx.params.sessionID)
+
+            if (!session) return
+            const time = currentSession(session, config.directory).time
+
+            session.time = { ...time, viewed: Math.max(time.viewed ?? 0, ctx.payload.idle) }
+            state.emit([
+              {
+                id: `evt_viewed_${session.id}_${ctx.payload.idle}`,
+                created: Date.now(),
+                type: "session.viewed",
+                durable: { aggregateID: session.id, seq: 1, version: 1 },
+                location: { directory: requestDirectory(config, ctx.request) },
+                data: { sessionID: session.id, idle: ctx.payload.idle },
+              },
+            ])
+          }).pipe(Effect.andThen(noContent)),
         sessionForm: (ctx) =>
           Effect.succeed({
             data: resolve(config.forms ?? []).filter(
@@ -1341,10 +1477,20 @@ function mockHandlers(
             if (update.title !== undefined) session.title = update.title
 
             if (update.archived !== undefined) {
-              session.time = {
-                ...currentSession(session, config.directory).time,
-                archived: update.archived ? Date.now() : undefined,
-              }
+              const archived = update.archived ? Date.now() : undefined
+
+              session.time = { ...currentSession(session, config.directory).time, archived }
+              // Like the server, so sessions the client already loaded change section too.
+              state.emit([
+                {
+                  id: `evt_${update.archived ? "archived" : "unarchived"}_${session.id}_${archived ?? Date.now()}`,
+                  created: archived ?? Date.now(),
+                  type: update.archived ? "session.archived" : "session.unarchived",
+                  durable: { aggregateID: session.id, seq: 1, version: 1 },
+                  location: { directory: requestDirectory(config, ctx.request) },
+                  data: { sessionID: session.id },
+                },
+              ])
             }
           }).pipe(Effect.andThen(noContent)),
         sessionCommand: (ctx) => {
@@ -1356,8 +1502,11 @@ function mockHandlers(
             Effect.andThen(noContent),
           )
         },
-        // Like the server for an idle session: nothing was running to interrupt.
-        sessionInterrupt: () => Effect.succeed({ interrupted: false }),
+        // Like the server: an idle session has nothing running to interrupt.
+        sessionInterrupt: (ctx) =>
+          Effect.succeed({
+            interrupted: resolve(config.sessionStatus ?? {})[ctx.params.sessionID]?.type === "running",
+          }),
         // The mock runs no agent loop, so every session is already idle.
         sessionWait: () => noContent,
         sessionRevertStage: (ctx) => {

@@ -1,10 +1,10 @@
 import type { ModelInfo, SessionMessageAssistant } from "@opencode/client"
 import { TextAttributes } from "@opentui/core"
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js"
-import { useData } from "../context/data"
+import { useData, useDataOptional } from "../context/data"
 import { Keymap } from "../context/keymap"
 import { useLocal } from "../context/local"
-import { useLocation } from "../context/location"
+import { useLocationOptional } from "../context/location"
 import { useTheme } from "../context/theme"
 import { SplitBorder } from "../ui/border"
 import { Link } from "../ui/link"
@@ -30,8 +30,18 @@ import {
  * with every request, and keeps showing the ones already loaded meanwhile.
  */
 export function useUsageLimits() {
-  const data = useData()
-  const location = useLocation()
+  const data = useDataOptional()
+  const location = useLocationOptional()
+  // Mounted outside the app's Data/Location providers (such as standalone feature-plugin tests), so stay inert.
+  if (!data || !location)
+    return {
+      info: () => undefined,
+      load: (_refresh = false) => {},
+      models: () => [],
+      usage: (_model: ModelInfo) => undefined,
+      served: (_providerID: string) => false,
+      unlimited: (_model: ModelInfo) => false,
+    }
   const ref = () => location.ref ?? data.location.default()
   const providers = createMemo(() => new Map((data.location.provider.list(ref()) ?? []).map((item) => [item.id, item])))
   const info = () => data.location.usage.limits(ref())

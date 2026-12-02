@@ -23,6 +23,42 @@ Release notes in this repository are generated from git history, not hand-writte
 
 ## [Unreleased]
 
+## [2.0.5] - 2026-12-02
+
+### Added
+
+- An animated companion in the session sidebar and on the home screen, with idle, thinking, typing, alert, sleep and coffee states. The default character is a cat rendered in ASCII art.
+- `ctrl+s` in the model dialog cycles the model list sort mode.
+- Pentest tools run inside an isolated nft network sandbox by default. Set `pentest.sandbox` to `false` to run them directly.
+- `pentest.proxy` routes pentest traffic through an HTTP/HTTPS proxy, for example `http://127.0.0.1:8080` for Burp Suite.
+- `/scope` manages pentest targets, sandbox and proxy settings, and `/findings` lists pentest findings and knowledge.
+
+### Changed
+
+- Synced with upstream OpenCode dev (2.4.3): session engine, model discovery, MCP events, embeddings, desktop and TUI updates, and release tooling.
+
+### Fixed
+
+- Update checks fall back to the GitHub release redirect when the API is rate limited, instead of failing.
+- Installation URLs point at the `fuck-dev` branch instead of the stale upstream paths.
+
+## [2.0.4] - 2026-11-11
+
+### Added
+
+- An animated companion in the session sidebar and on the home screen. It has idle, thinking, typing, alert, sleep and coffee states, and three built-in characters: Codex, Hoots and BSOD.
+- Settings → Pet controls the companion: on or off, character, body color and animations.
+- Custom companions through `pet.custom` in `~/.config/opencode/cli.json`, with a color palette and per-state frames.
+
+### Changed
+
+- Synced with upstream OpenCode dev (2.2.7): session engine, model discovery, MCP events, embeddings, desktop and TUI updates, and release tooling.
+- The companion is off by default. Enable it in Settings → Pet.
+
+### Fixed
+
+- `bun run sync` failed on a clean tree because `git diff-index` received `HEAD--` instead of `HEAD --`.
+
 ## [2.0.3] - 2026-11-05
 
 ### Added

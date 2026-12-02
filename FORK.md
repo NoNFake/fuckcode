@@ -2,7 +2,7 @@
 
 FuckCode is a fork of [anomalyco/opencode](https://github.com/anomalyco/opencode) ("upstream"), distributed from
 `NoNFake/fuckcode`. It is the same Bun/TypeScript monorepo (CLI, TUI, server, core) with security-tooling
-additions and its own release pipeline. Product overview: `README.md`. Contribution rules: `AGENTS.md`.
+additions and its own release pipeline. Product overview: `README`. Contribution rules: `AGENTS.md`.
 
 ## What this fork adds or changes
 

@@ -5,6 +5,8 @@ import { useDialog, type DialogContext } from "../ui/dialog"
 import { DialogSelect, DialogSelectChoice } from "../ui/dialog-select"
 import { useToast } from "../ui/toast"
 import { DialogThemeList } from "./dialog-theme-list"
+import { BUILTIN_IDS } from "../feature-plugins/pet/pet-builtins"
+import { COLORS } from "../feature-plugins/pet/pet-model"
 
 type Setting = {
   title: string
@@ -117,7 +119,7 @@ export const settings: Setting[] = [
     category: "Session",
     path: ["session", "verbosity"],
     description: "How much tool activity is shown in the chat",
-    default: "medium",
+    default: "low",
     values: ["low", "medium", "high"],
     keywords: ["detail", "activity", "summary", "transcript"],
   },
@@ -370,6 +372,44 @@ export const settings: Setting[] = [
     keywords: ["selection", "clipboard"],
   },
   {
+    title: "Pet",
+    category: "Pet",
+    path: ["pet", "enabled"],
+    description: "Show the companion in the sidebar and on home",
+    default: false,
+    values: [false, true],
+    labels: ["off", "on"],
+    keywords: ["companion", "mascot", "pet"],
+  },
+  {
+    title: "Pet character",
+    category: "Pet",
+    path: ["pet", "active"],
+    description: "Which built-in companion to show",
+    default: "cat",
+    values: BUILTIN_IDS,
+    keywords: ["pet", "companion", "character", "mascot"],
+  },
+  {
+    title: "Pet color",
+    category: "Pet",
+    path: ["pet", "color"],
+    description: "Tint the companion body color",
+    default: "default",
+    values: ["default", ...Object.keys(COLORS)],
+    keywords: ["pet", "color", "tint", "hue"],
+  },
+  {
+    title: "Pet animations",
+    category: "Pet",
+    path: ["pet", "animations"],
+    description: "Animate the companion; off shows a single frame",
+    default: true,
+    values: [false, true],
+    labels: ["off", "on"],
+    keywords: ["pet", "animation", "motion"],
+  },
+  {
     title: "Developer tools",
     category: "Debug",
     path: ["debug", "devtools"],
@@ -403,7 +443,8 @@ export function DialogConfig(props: { current?: string }) {
       if (!result || typeof result !== "object") return undefined
       return (result as Record<string, unknown>)[key]
     }, config.data)
-    if (setting.path.join(".") === "theme.name") return current ?? themes.selected
+    // The theme context resolves aliases and missing themes, so it names what is actually shown.
+    if (setting.path.join(".") === "theme.name") return themes.selected
     return current ?? setting.default
   }
   const values = (setting: Setting) =>

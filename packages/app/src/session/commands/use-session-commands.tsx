@@ -1,4 +1,4 @@
-import { createEffect, createSignal, on, onCleanup } from "solid-js"
+import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, type JSX } from "solid-js"
 import { createEventListener } from "@solid-primitives/event-listener"
 import { useCommand, type CommandOption } from "@/shell/commands/command"
 import { adjacentTabKey } from "@/shell/titlebar/tab-order"
@@ -8,17 +8,20 @@ import { useFile, selectionFromLines, type FileSelection } from "@/workspaces/fi
 import { useLanguage } from "@/runtime/i18n/language"
 import { useComposerState } from "@/composer/persistence"
 import { useServerSDK } from "@/runtime/server/client"
-import { useData } from "@/runtime/server/current"
+import { useData, useServer } from "@/runtime/server/current"
 import { formatServerError } from "@/runtime/server/errors"
 import { projectSettingsKey, useSettings } from "@/settings/model"
 import { showToast } from "@/shell/notifications/toast"
-import { fetchSessionExport, saveSessionExport, sessionExportFilename } from "@/session/commands/export"
+import { useSessionExporter } from "@/session/commands/export-session"
 import { usePlatform } from "@/runtime/platform/platform"
 import type { SessionModel } from "@/session/model"
 import type { SessionRevert } from "@/session/revert"
 import { usePluginClaims, usePluginScoped } from "@/runtime/plugin/commands"
 import type { Region } from "@/runtime/plugin/panels"
 import { sideTabShortcuts } from "@/runtime/plugin/closed-tabs"
+import { useTabs } from "@/shell/tabs/tabs"
+import { notifySessionTabsRemoved } from "@/shell/titlebar/session-events"
+import { useQueryClient } from "@tanstack/solid-query"
 import {
   createCloseTabGuardState,
   createSessionCommandsState,
@@ -28,6 +31,7 @@ import {
   type CloseTabGuardEvent,
   type SessionCommandsEffect,
   type SessionCommandsEvent,
+  type SessionDialogKind,
 } from "@/session/commands/machine"
 
 // Shared by every dispatch: pointer, focus and key events arrive constantly while the guard is disarmed.
@@ -42,7 +46,6 @@ type SessionCommandSource = {
   data: Pick<SessionModel["data"], "info">
   history: Pick<SessionModel["history"], "visibleUserMessages">
   layout: SessionModel["layout"]
-  ownership: SessionModel["ownership"]
 }
 
 export type SessionCommandContext = {
@@ -53,6 +56,7 @@ export type SessionCommandContext = {
     move: () => Promise<void>
   }
   navigateMessageByOffset: (offset: number) => void
+  jumpToMessage: (id: string) => void
   revert: Pick<SessionRevert, "undo" | "redo" | "canUndo" | "canRedo">
   focusInput: () => void
   // The composer's model, which a compaction runs with.
@@ -66,6 +70,31 @@ const withCategory = (category: string) => {
   })
 }
 
+// Loads a dialog's chunk and returns its renderer.
+async function loadDialog(kind: SessionDialogKind, context: SessionCommandContext): Promise<() => JSX.Element> {
+  if (kind === "jump") {
+    const { DialogJumpToMessage } = await import("./dialog-jump-to-message")
+
+    return () => <DialogJumpToMessage session={context.session} onJump={context.jumpToMessage} />
+  }
+
+  if (kind === "fork") {
+    const { DialogFork } = await import("@/session/commands/fork-dialog")
+
+    return () => <DialogFork />
+  }
+
+  if (kind === "palette") {
+    const { DialogCommandPalette } = await import("@/shell/commands/dialog")
+
+    return () => <DialogCommandPalette />
+  }
+
+  const { DialogSelectMcp } = await import("@/providers/connect/mcp-dialog")
+
+  return () => <DialogSelectMcp />
+}
+
 export const useSessionCommands = (actions: SessionCommandContext) => {
   const command = useCommand()
   const dialog = useDialog()
@@ -73,17 +102,15 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
   const language = useLanguage()
   const prompt = useComposerState()
   const serverSDK = useServerSDK()
+  const server = useServer()
   const data = useData()
   const settings = useSettings()
   const platform = usePlatform()
+  const exporter = useSessionExporter()
   const pluginScoped = usePluginScoped()
   const pluginClaims = usePluginClaims()
-
-  const openDialog = async <T,>(load: () => Promise<T>, show: (value: T) => void) => {
-    const owner = actions.session.ownership.capture()
-    const value = await load()
-    owner.run(() => show(value))
-  }
+  const tabs = useTabs()
+  const queryClient = useQueryClient()
 
   // The file the selected side tab shows; other tabs have no line selection.
   const activeFile = () => actions.region.selected()?.tab.file
@@ -98,18 +125,44 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
   }
 
   const inSide = actions.region.focus
-  // ⌘T and ⌘W inside the side region open and close its tabs, unless the focused panel binds the key itself there.
+  // ⌘T inside the side region opens one of its tabs, unless the focused panel binds the key itself there.
   const sideKey = (event: KeyboardEvent) => inSide(event) && !pluginClaims(event)
+
+  // As in a browser, ⌘⇧T reopens whichever tab closed last, side or session.
+  const reopensSideTab = () => {
+    const side = actions.region.lastClosedTime()
+
+    if (side === undefined) return false
+    const session = tabs.lastClosedTime()
+
+    return session === undefined || side >= session
+  }
+
   // ⌘W on the side panel's last tab, or on a panel with nothing left to close, closes the panel and moves focus out of
   // it, where one press too many would close the session tab; the guard swallows that press.
   const [closeGuard, setCloseGuard] = createSignal(createCloseTabGuardState())
   let settleFrame: number | undefined
+  let quietTimer: ReturnType<typeof setTimeout> | undefined
 
   const dispatchCloseGuard = (event: CloseTabGuardEvent) => {
     const next = transitionCloseTabGuard(closeGuard(), event)
 
     if (next.state !== closeGuard()) setCloseGuard(next.state)
     next.effects.forEach((effect) => {
+      if (effect.type === "quiet.schedule" || effect.type === "quiet.cancel") {
+        clearTimeout(quietTimer)
+        quietTimer = undefined
+
+        if (effect.type === "quiet.cancel") return
+        const attempt = effect.attempt
+        quietTimer = setTimeout(() => {
+          quietTimer = undefined
+          dispatchCloseGuard({ type: "quiet.elapsed", attempt })
+        }, effect.timeoutMs)
+
+        return
+      }
+
       if (settleFrame !== undefined) cancelAnimationFrame(settleFrame)
       settleFrame = undefined
 
@@ -184,8 +237,11 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
   const permissionsCommand = withCategory(language.t("command.category.permissions"))
 
   const [commandsState, setCommandsState] = createSignal(createSessionCommandsState())
-  const exportFetches = new Map<number, AbortController>()
-  let forkModule: typeof import("@/session/commands/fork-dialog") | undefined
+  const jumpDialog = createUniqueId()
+  onCleanup(() => dialog.close(jumpDialog))
+  // Renders each dialog once its chunk has loaded.
+  const dialogs: Partial<Record<SessionDialogKind, () => JSX.Element>> = {}
+  let dialogTimer: ReturnType<typeof setTimeout> | undefined
 
   const dispatchCommands = (event: SessionCommandsEvent) => {
     const next = transitionSessionCommands(commandsState(), event)
@@ -207,118 +263,56 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       return
     }
 
-    if (effect.type === "export.fetch") {
-      const controller = new AbortController()
-      exportFetches.set(effect.attempt, controller)
-      fetchSessionExport({ sessionID: effect.sessionID, api: serverSDK.api, signal: controller.signal })
-        .finally(() => exportFetches.delete(effect.attempt))
-        .then(
-          (exported) =>
-            dispatchCommands({
-              type: "export.fetched",
-              attempt: effect.attempt,
-              sessionID: effect.sessionID,
-              data: exported,
-            }),
-          (cause: unknown) =>
-            dispatchCommands({
-              type: "export.failed",
-              attempt: effect.attempt,
-              sessionID: effect.sessionID,
-              message: cause instanceof Error ? cause.message : undefined,
-            }),
-        )
-
-      return
-    }
-
-    if (effect.type === "export.abort") {
-      exportFetches.get(effect.attempt)?.abort()
-      exportFetches.delete(effect.attempt)
-
-      return
-    }
-
-    if (effect.type === "export.save") {
-      const filename = sessionExportFilename(effect.data.info)
-      Promise.try(() => saveSessionExport(filename, effect.data, platform)).then(
-        (saved) =>
-          dispatchCommands({
-            type: "export.saved",
-            attempt: effect.attempt,
-            sessionID: effect.sessionID,
-            filename,
-            saved,
-          }),
-        (cause: unknown) =>
-          dispatchCommands({
-            type: "export.failed",
-            attempt: effect.attempt,
-            sessionID: effect.sessionID,
-            message: cause instanceof Error ? cause.message : undefined,
-          }),
-      )
-
-      return
-    }
-
-    if (effect.type === "fork.load") {
-      import("@/session/commands/fork-dialog").then(
-        (mod) => {
-          forkModule = mod
-          dispatchCommands({ type: "fork.loaded", attempt: effect.attempt })
+    if (effect.type === "dialog.load") {
+      const attempt = effect.attempt
+      const kind = effect.kind
+      clearTimeout(dialogTimer)
+      dialogTimer = setTimeout(() => dispatchCommands({ type: "dialog.timed-out", attempt }), effect.timeoutMs)
+      loadDialog(kind, actions).then(
+        (render) => {
+          dialogs[kind] = render
+          dispatchCommands({ type: "dialog.loaded", attempt })
         },
-        (cause: unknown) => dispatchCommands({ type: "fork.load-failed", attempt: effect.attempt, cause }),
+        (cause: unknown) => dispatchCommands({ type: "dialog.load-failed", attempt, cause }),
       )
 
       return
     }
 
-    if (effect.type === "fork.show") {
-      const mod = forkModule
-
-      if (mod) dialog.show(() => <mod.DialogFork />)
-
-      return
-    }
-
-    if (effect.type === "toast.request-failed") {
-      showToast({ title: formatServerError(effect.cause, language.t, language.t("common.requestFailed")) })
+    if (effect.type === "dialog.cancel") {
+      clearTimeout(dialogTimer)
+      dialogTimer = undefined
 
       return
     }
 
-    if (effect.type === "toast.exported") {
-      showToast({
-        variant: "success",
-        icon: "circle-check",
-        title: language.t("toast.session.export.success.title"),
-        description: language.t("toast.session.export.success.description", { filename: effect.filename }),
-      })
+    if (effect.type === "dialog.show") {
+      const render = dialogs[effect.kind]
+
+      if (render) dialog.show(render, undefined, effect.kind === "jump" ? jumpDialog : undefined)
 
       return
     }
 
-    showToast({
-      variant: "error",
-      title: language.t("toast.session.export.failed.title"),
-      description: effect.message ?? language.t("toast.session.export.failed.description"),
-    })
+    showToast({ title: formatServerError(effect.cause, language.t, language.t("common.requestFailed")) })
   }
 
   createEffect(
     on(
-      () => actions.session.identity.params.id,
-      (sessionID) => dispatchCommands({ type: "session.changed", sessionID }),
+      () => actions.session.identity.sessionKey(),
+      (sessionKey) => dispatchCommands({ type: "session.changed", sessionKey }),
       { defer: true },
     ),
   )
   onCleanup(() => dispatchCommands({ type: "disposed" }))
 
+  const openDialog = (kind: SessionDialogKind) =>
+    dispatchCommands({ type: "dialog.requested", kind, sessionKey: actions.session.identity.sessionKey() })
+
   const exportSession = () => {
     const sessionID = actions.session.identity.params.id
 
-    if (sessionID) dispatchCommands({ type: "export.requested", sessionID })
+    if (sessionID) exporter.export({ server: server.key, sessionID })
   }
 
   const copySessionID = async () => {
@@ -343,6 +337,59 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     }
   }
 
+  // Root sessions only, as in the sidebar. Removing the session's tab moves the view to the next open session.
+  const archivable = () => {
+    const info = actions.session.data.info()
+
+    return !!info && !info.parentID && info.time.archived === undefined
+  }
+
+  const unarchivable = () => {
+    const info = actions.session.data.info()
+
+    return !!info && !info.parentID && info.time.archived !== undefined
+  }
+
+  const invalidateSessionLists = () => {
+    for (const queryKey of ["home-sessions", "inbox-sessions", "inbox-archived-sessions"]) {
+      void queryClient.invalidateQueries({ queryKey: [queryKey, server.conn], exact: true })
+    }
+  }
+
+  const unarchiveSession = async () => {
+    const info = actions.session.data.info()
+
+    if (!info || !unarchivable()) return
+
+    try {
+      await serverSDK.api.session.update({ sessionID: info.id, archived: false })
+    } catch (cause) {
+      showToast({ title: formatServerError(cause, language.t, language.t("common.requestFailed")) })
+
+      return
+    }
+
+    invalidateSessionLists()
+  }
+
+  const archiveSession = async () => {
+    const info = actions.session.data.info()
+
+    if (!info || !archivable()) return
+
+    try {
+      await serverSDK.api.session.update({ sessionID: info.id, archived: true })
+    } catch (cause) {
+      showToast({ title: formatServerError(cause, language.t, language.t("common.requestFailed")) })
+
+      return
+    }
+
+    invalidateSessionLists()
+
+    notifySessionTabsRemoved({ server: server.key, directory: info.location.directory, sessionIDs: [info.id] })
+  }
+
   const copyProjectID = async () => {
     const projectID = actions.session.data.info()?.projectID
 
@@ -365,12 +412,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     }
   }
 
-  const openFile = () => {
-    void openDialog(
-      () => import("@/shell/commands/dialog"),
-      (x) => dialog.show(() => <x.DialogCommandPalette />),
-    )
-  }
+  const openFile = () => openDialog("palette")
 
   // In the pane holding focus; the region itself, or a key a native page handed over, means the selected tab's pane.
   const focusedPane = () => {
@@ -443,12 +485,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     addSelectionToContext(path, selectionFromLines(range))
   }
 
-  const chooseMcp = () => {
-    void openDialog(
-      () => import("@/providers/connect/mcp-dialog"),
-      (x) => dialog.show(() => <x.DialogSelectMcp />),
-    )
-  }
+  const chooseMcp = () => openDialog("mcp")
 
   const sessionProject = () => projectSettingsKey(serverSDK.scope, actions.session.data.info()?.projectID)
 
@@ -495,10 +532,16 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
   }
 
   const fork = () => {
-    const sessionID = actions.session.identity.params.id
-
-    if (sessionID) dispatchCommands({ type: "fork.requested", sessionID })
+    if (actions.session.identity.params.id) openDialog("fork")
   }
+
+  // Every change to what the list below reads rebuilds all commands, registers every keybind again and re-renders the
+  // controls that show one. The transcript changes with each message, tool update and history page, so the list reads
+  // it only through values that change when a command does.
+  const hasMessages = createMemo(() => actions.session.history.visibleUserMessages().length > 0)
+  const canUndo = createMemo(actions.revert.canUndo)
+  const canRedo = createMemo(actions.revert.canRedo)
+  const blocking = createMemo(actions.background.blocking)
 
   const sessionCmds = () => [
     sessionCommand({
@@ -512,7 +555,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       title: language.t("command.session.undo"),
       description: language.t("command.session.undo.description"),
       slash: "undo",
-      disabled: !actions.revert.canUndo(),
+      disabled: !canUndo(),
       onSelect: undo,
     }),
     sessionCommand({
@@ -520,7 +563,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       title: language.t("command.session.redo"),
       description: language.t("command.session.redo.description"),
       slash: "redo",
-      disabled: !actions.revert.canRedo(),
+      disabled: !canRedo(),
       onSelect: redo,
     }),
     sessionCommand({
@@ -528,14 +571,14 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       title: language.t("command.session.compact"),
       description: language.t("command.session.compact.description"),
       slash: "compact",
-      disabled: !actions.session.identity.params.id || actions.session.history.visibleUserMessages().length === 0,
+      disabled: !actions.session.identity.params.id || !hasMessages(),
       onSelect: compact,
     }),
     sessionCommand({
       id: "session.background",
       title: language.t("command.session.background"),
       keybind: "ctrl+b",
-      disabled: !actions.background.blocking(),
+      disabled: !blocking(),
       onSelect: actions.background.move,
     }),
     sessionCommand({
@@ -543,7 +586,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       title: language.t("command.session.fork"),
       description: language.t("command.session.fork.description"),
       slash: "fork",
-      disabled: !actions.session.identity.params.id || actions.session.history.visibleUserMessages().length === 0,
+      disabled: !actions.session.identity.params.id || !hasMessages(),
       onSelect: fork,
     }),
     sessionCommand({
@@ -551,7 +594,9 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       title: language.t("command.session.export"),
       description: language.t("command.session.export.description"),
       slash: "export",
-      disabled: !actions.session.identity.params.id,
+      disabled:
+        !actions.session.identity.params.id ||
+        exporter.exporting({ server: server.key, sessionID: actions.session.identity.params.id }),
       onSelect: exportSession,
     }),
     sessionCommand({
@@ -559,6 +604,20 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       title: language.t("command.session.copyID"),
       disabled: !actions.session.identity.params.id,
       onSelect: copySessionID,
+    }),
+    sessionCommand({
+      id: "session.archive",
+      title: language.t("command.session.archive"),
+      keybind: "mod+shift+s",
+      // Toggles, so one shortcut archives a session and brings an archived one back.
+      disabled: !archivable() && !unarchivable(),
+      onSelect: () => (unarchivable() ? unarchiveSession() : archiveSession()),
+    }),
+    sessionCommand({
+      id: "session.unarchive",
+      title: language.t("command.session.unarchive"),
+      disabled: !unarchivable(),
+      onSelect: unarchiveSession,
     }),
   ]
 
@@ -582,7 +641,8 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
         keybind: "mod+w",
         follows: "tab.close",
         hidden: !tab,
-        when: (event) => (side ? sideKey(event) : selectCloseTabSwallowed(closeGuard())),
+        // While the side region is open, ⌘W closes its tabs wherever focus is.
+        when: (event) => (side ? !pluginClaims(event) : selectCloseTabSwallowed(closeGuard())),
         onSelect: (source) => {
           if (!side) return
           closeTab()
@@ -603,13 +663,12 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
           when: sideKey,
           onSelect: openSideTab,
         }),
-      // As in a browser: in the side panel, ⌘⇧T reopens a side tab rather than a session tab.
       fileCommand({
         id: "file.tab.reopen",
         title: "",
         keybind: settings.keybinds.get("tab.reopenClosed") ?? "mod+shift+t",
         hidden: true,
-        when: inSide,
+        when: (event) => reopensSideTab() && !pluginClaims(event),
         onSelect: () => actions.region.reopen(),
       }),
       cycle &&
@@ -690,6 +749,14 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
   ]
 
   const messageCmds = () => [
+    sessionCommand({
+      id: "session.jumpToMessage",
+      title: language.t("dialog.jump.title"),
+      description: language.t("command.session.jumpToMessage.description"),
+      keybind: "mod+alt+g",
+      disabled: !actions.session.identity.params.id,
+      onSelect: () => openDialog("jump"),
+    }),
     sessionCommand({
       id: "message.previous",
       title: language.t("command.message.previous"),

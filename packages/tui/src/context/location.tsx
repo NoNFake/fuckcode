@@ -78,3 +78,7 @@ export function useLocation() {
   if (!value) throw new Error("Location context must be used within a LocationProvider")
   return value
 }
+
+export function useLocationOptional() {
+  return useContext(context)
+}
