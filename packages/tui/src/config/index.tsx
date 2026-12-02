@@ -8,7 +8,7 @@ import { createStore, reconcile } from "solid-js/store"
 import { safeWatch } from "../util/watch"
 import path from "path"
 import { TuiKeybind } from "./keybind"
-import { DEFAULT_INTERVAL, PetOptions, type PetDefinition, type PetState } from "../component/pet-model"
+import { DEFAULT_INTERVAL, PetOptions, type PetDefinition, type PetState } from "../feature-plugins/pet/pet-model"
 
 export interface Interface {
   readonly path?: string

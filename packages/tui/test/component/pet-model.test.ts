@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { BUILTIN_IDS } from "../../src/component/pet-builtins"
-import { activity, displayState, dominantColor, lastActivity, parsePet, resolvePet, resolveState, screen } from "../../src/component/pet-model"
+import { BUILTIN_IDS } from "../../src/feature-plugins/pet/pet-builtins"
+import { activity, displayState, dominantColor, lastActivity, parsePet, resolvePet, resolveState, screen } from "../../src/feature-plugins/pet/pet-model"
 
 const idle = { runningTool: false, streamingText: false, streamingReasoning: false, toolError: false }
 const pending = { permissions: 0, forms: 0 }

@@ -5,8 +5,8 @@ import { useDialog, type DialogContext } from "../ui/dialog"
 import { DialogSelect, DialogSelectChoice } from "../ui/dialog-select"
 import { useToast } from "../ui/toast"
 import { DialogThemeList } from "./dialog-theme-list"
-import { BUILTIN_IDS } from "./pet-builtins"
-import { COLORS } from "./pet-model"
+import { BUILTIN_IDS } from "../feature-plugins/pet/pet-builtins"
+import { COLORS } from "../feature-plugins/pet/pet-model"
 
 type Setting = {
   title: string
