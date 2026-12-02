@@ -2,113 +2,72 @@ import type { PetDefinition } from "./pet-model"
 
 const frame = (...rows: string[]) => rows
 
-const codex: PetDefinition = {
-  palette: { b: "#4f7cff", d: "#2c4bb3", w: "#ffffff", k: "#101828" },
+const cat: PetDefinition = {
+  palette: {
+    w: "#e5e7eb",
+    g: "#71717a",
+    d: "#52525b",
+    k: "#18181b",
+    z: "#93c5fd",
+    c: "#a16207",
+  },
   states: {
     idle: [
-      frame("..bbbb..", ".bbbbbb.", ".bwbbwb.", ".bbbbbb.", ".bbbbbb.", ".dddddd."),
-      frame("..bbbb..", ".bbbbbb.", ".bwbbwb.", ".bbbbbb.", ".bbbbbb.", ".dddddd."),
-      frame("..bbbb..", ".bbbbbb.", ".bbbbbb.", ".bbbbbb.", ".bbbbbb.", ".dddddd."),
-      frame("..bbbb..", ".bbbbbb.", ".bwbbwb.", ".bbbbbb.", ".bbbbbb.", ".dddddd."),
-      frame("..bbbb..", ".bbbbbb.", ".wbbwbb.", ".bbbbbb.", ".bbbbbb.", ".dddddd."),
-      frame("..bbbb..", ".bbbbbb.", ".bwbbwb.", ".bbbbbb.", ".bbbbbb.", ".dddddd."),
-      frame("..bbbb..", ".bbbbbb.", ".bbwbbw.", ".bbbbbb.", ".bbbbbb.", ".dddddd."),
-      frame("........", "..bbbb..", ".bbbbbb.", ".bwbbwb.", ".bbbbbb.", ".bbbbbb."),
+      frame(".g....g.", ".wwwwww.", ".wkwwkw.", ".wwwwww.", ".wwwwwwg", ".g.ww.g."),
+      frame(".g....g.", ".wwwwww.", ".wkwwkw.", ".wwwwww.", ".wwwwww.", ".g.ww.gg"),
+      frame(".g....g.", ".wwwwww.", ".wdwwdw.", ".wwwwww.", ".wwwwwwg", ".g.ww.g."),
+      frame(".g....g.", ".wwwwww.", ".wkwwkw.", ".wwwwww.", ".wwwwww.", ".g.ww.g."),
     ],
     think: [
-      frame("..bbbb..", ".bwbbwb.", ".bbbbbb.", ".bbbbbb.", ".bbbbbb.", ".dddddd."),
-      frame("..bbbb..", ".bwbbwb.", ".bbbbbb.", ".bbbbbb.", ".bbbbbb.", "..dddd.."),
+      frame(".g....g.", ".wwwwww.", ".kwkwww.", ".wwwwww.", ".wwwwwwg", ".g.ww.g."),
+      frame(".g....g.", ".wwwwww.", ".wwwkwk.", ".wwwwww.", ".wwwwww.", ".g.ww.gg"),
     ],
     code: [
-      frame("..bbbb..", ".bbbbbb.", ".bwbbwb.", ".bbbbbb.", ".bbbbbb.", ".d.d.d.."),
-      frame("..bbbb..", ".bbbbbb.", ".bwbbwb.", ".bbbbbb.", ".bbbbbb.", "..d.d.d."),
+      frame(".g....g.", ".wwwwww.", ".wkwwkw.", ".wwwwww.", ".wwwwwwg", ".g.ww.g."),
+      frame(".g....g.", ".wwwwww.", ".wkwwkw.", ".wwwwww.", ".wwwwww.", "..gwwg.."),
     ],
     alert: [
-      frame("..bbbb..", ".bbbbbb.", ".bwbbwb.", ".bbbbbb.", "..bkkb..", ".dddddd."),
-      frame(".bbbbb..", "bbbbbb..", "bwbbwb..", "bbbbbb..", ".bkkb...", "dddddd.."),
+      frame(".g....g.", ".wwwwww.", ".wkwwkw.", ".wwwwwwg", ".wwwwwwg", ".g.ww.g."),
+      frame(".g....g.", ".wwwwww.", ".kkwwkk.", ".wwwwwwg", ".wwwwww.", ".g.ww.g."),
     ],
     sleep: [
-      frame("..bbbb.z", ".bbbbbb.", ".bbbbbb.", ".bbbbbb.", ".bbbbbb.", ".dddddd."),
-      frame("..bbbbz.", ".bbbbbb.", ".bbbbbb.", ".bbbbbb.", ".bbbbbb.", ".dddddd."),
+      frame(".g....gz", ".wwwwww.", ".wdwwdw.", ".wwwwww.", ".wwwwww.", ".g.ww.gg"),
+      frame(".g...zg.", ".wwwwww.", ".wdwwdw.", ".wwwwww.", ".wwwwww.", ".g.ww.gg"),
     ],
     coffee: [
-      frame("..bbbb..", ".bbbbbb.", ".bwbbwb.", ".bbbbbb.", ".b.ww.b.", "..wwww.."),
-      frame("..bbbb..", ".bbbbbb.", ".bwbbwb.", ".bbbbbb.", ".bbwwbb.", "..wwww.."),
+      frame(".g....g.", ".wwwwww.", ".wkwwkw.", ".wwwwww.", ".wwwwwwg", ".g.ww.g."),
+      frame(".g....g.", ".wwwwww.", ".wkwwkw.", ".wwwwww.", ".wwwcwwg", ".g.cc.g."),
     ],
   },
 }
 
-const hoots: PetDefinition = {
-  palette: { b: "#b5651d", d: "#7a3f10", w: "#ffffff", k: "#2b1a0f", a: "#ff9f1c" },
-  states: {
-    idle: [
-      frame(".bbbbbb.", "bbbbbbbb", "bwbbbbwb", "bbbbbbbb", "bbbaabbb", ".bbbbbb."),
-      frame(".bbbbbb.", "bbbbbbbb", "bwbbbbwb", "bbbbbbbb", "bbbaabbb", ".bbbbbb."),
-      frame(".bbbbbb.", "bbbbbbbb", "bbbbbbbb", "bbbbbbbb", "bbbaabbb", ".bbbbbb."),
-      frame(".bbbbbb.", "bbbbbbbb", "bwbbbbwb", "bbbbbbbb", "bbbaabbb", ".bbbbbb."),
-      frame(".bbbbbb.", "bbbbbbbb", "wbbbbwbb", "bbbbbbbb", "bbbaabbb", ".bbbbbb."),
-      frame(".bbbbbb.", "bbbbbbbb", "bwbbbbwb", "bbbbbbbb", "bbbaabbb", ".bbbbbb."),
-      frame(".bbbbbb.", "bbbbbbbb", "bbwbbwbb", "bbbbbbbb", "bbbaabbb", ".bbbbbb."),
-      frame("........", ".bbbbbb.", "bbbbbbbb", "bwbbbbwb", "bbbbbbbb", "bbbaabbb"),
-    ],
-    think: [
-      frame(".bbbbbb.", "bbbbbbbb", "bwbbbbwb", "bbbbbbbb", "bbbaabbb", ".bbbbba."),
-      frame(".bbbbbb.", "bbbbbbbb", "bwbbbbwb", "bbbbbbbb", "bbbaabbb", ".bbbbbaa"),
-    ],
-    code: [
-      frame(".bbbbbb.", "bbbbbbbb", "bwbbbbwb", "bbbbbbbb", "bbbbbbbb", "bbbbbbbb"),
-      frame(".bbbbbb.", "bbbbbbbb", "bwbbbbwb", "bbbbbbbb", "bbbbbbbb", "b.bbbb.b"),
-    ],
-    alert: [
-      frame(".bbbbbb.", "bbbbbbbb", "bwbbbbwb", "bbbbbbbb", ".bbkkbb.", ".bbbbbb."),
-      frame(".bbbbbb.", "bbbbbbbb", "bwbbbbwb", "bbbbbbbb", ".bbkkbb.", "..bbbb.."),
-    ],
-    sleep: [
-      frame(".bbbbbbz", "bbbbbbbb", "bbbbbbbb", "bbbbbbbb", "bbbaabbb", ".bbbbbb."),
-      frame(".bbbbbz.", "bbbbbbbb", "bbbbbbbb", "bbbbbbbb", "bbbaabbb", ".bbbbbb."),
-    ],
-    coffee: [
-      frame(".bbbbbb.", "bbbbbbbb", "bwbbbbwb", "bbbbbbbb", "bbbaabbb", ".bwwwwb."),
-      frame(".bbbbbb.", "bbbbbbbb", "bwbbbbwb", "bbbbbbbb", "bbbaabbb", "b.wwww.b"),
-    ],
-  },
+export const ASCII_CAT: Record<string, readonly (readonly string[])[]> = {
+  idle: [
+    [" /\\_/\\ ", "( o.o )", " > ^ < "],
+    [" /\\_/\\ ", "( o.o )", " > ^ < "],
+    [" /\\_/\\ ", "( -.- )", " > ^ < "],
+  ],
+  think: [
+    [" /\\_/\\ ", "( o.o ) ?", " > ^ < "],
+    [" /\\_/\\ ", "( o.o ) ·", " > ^ < "],
+  ],
+  code: [
+    [" /\\_/\\ ", "( o.o )", " /| |\\ "],
+    [" /\\_/\\ ", "( o.o )", " \\| |/ "],
+  ],
+  alert: [
+    [" /\\_/\\ ", "( O.O ) !", " > ^ < "],
+    [" /\\_/\\ ", "( x.x ) !", " > ^ < "],
+  ],
+  sleep: [
+    [" /\\_/\\  z", "( -.- )", " > ^ < "],
+    [" /\\_/\\ z ", "( -.- )", " > ^ < "],
+  ],
+  coffee: [
+    [" /\\_/\\   ~", "( ^.^ ) c[_]", " > ^ < "],
+    [" /\\_/\\  ~ ", "( ^.^ ) c[_]", " > ^ < "],
+  ],
 }
 
-const bsod: PetDefinition = {
-  palette: { k: "#3a3a3a", d: "#141414", b: "#2d6cdf", a: "#62d0ff", w: "#ffffff" },
-  states: {
-    idle: [
-      frame("..kkkk..", ".kbbbbk.", ".kbwwbk.", ".kbbbbk.", ".kbbbbk.", "..kkkk.."),
-      frame("..kkkk..", ".kbbbbk.", ".kbwwbk.", ".kbbbbk.", ".kbbbbk.", "..kkkk.."),
-      frame("..kkkk..", ".kbbbbk.", ".kbbbbk.", ".kbbbbk.", ".kbbbbk.", "..kkkk.."),
-      frame("..kkkk..", ".kbbbbk.", ".kbwwbk.", ".kbbbbk.", ".kbbbbk.", "..kkkk.."),
-      frame("..kkkk..", ".kbbbbk.", ".kwbbwk.", ".kbbbbk.", ".kbbbbk.", "..kkkk.."),
-      frame("..kkkk..", ".kbbbbk.", ".kbwwbk.", ".kbbbbk.", ".kbbbbk.", "..kkkk.."),
-      frame("..kkkk..", ".kbbbbk.", ".kbbwwk.", ".kbbbbk.", ".kbbbbk.", "..kkkk.."),
-      frame("........", "..kkkk..", ".kbbbbk.", ".kbwwbk.", ".kbbbbk.", ".kbbbbk."),
-    ],
-    think: [
-      frame("...a....", "..kkkk..", ".kbbbbk.", ".kbwwbk.", ".kbbbbk.", "..kkkk.."),
-      frame("....a...", "..kkkk..", ".kbbbbk.", ".kbwwbk.", ".kbbbbk.", "..kkkk.."),
-    ],
-    code: [
-      frame("..kkkk..", ".kbbbbk.", ".kbwwbk.", ".kbbbbk.", ".kbbbbk.", ".k.kk.k."),
-      frame("..kkkk..", ".kbbbbk.", ".kbwwbk.", ".kbbbbk.", ".kbbbbk.", ".k....k."),
-    ],
-    alert: [
-      frame("..kkkk..", ".kbbbbk.", ".kbaabk.", ".kbbbbk.", ".kbbbbk.", "..kkkk.."),
-      frame(".kkkk...", "kbbbbk..", "kbaabk..", "kbbbbk..", "kbbbbk..", ".kkkk..."),
-    ],
-    sleep: [
-      frame("...a...z", "..kkkk..", ".kbbbbk.", ".kbbbbk.", ".kbbbbk.", "..kkkk.."),
-      frame("...a..z.", "..kkkk..", ".kbbbbk.", ".kbbbbk.", ".kbbbbk.", "..kkkk.."),
-    ],
-    coffee: [
-      frame("..kkkk..", ".kbbbbk.", ".kbwwbk.", ".kbbbbk.", ".kbbbbk.", "..awwa.."),
-      frame("..kkkk..", ".kbbbbk.", ".kbwwbk.", ".kbbbbk.", ".kbbbbk.", ".a.ww.a."),
-    ],
-  },
-}
-
-export const BUILTIN: Record<string, PetDefinition> = { codex, hoots, bsod }
+export const BUILTIN: Record<string, PetDefinition> = { cat }
 export const BUILTIN_IDS = Object.keys(BUILTIN)

@@ -386,7 +386,7 @@ export const settings: Setting[] = [
     category: "Pet",
     path: ["pet", "active"],
     description: "Which built-in companion to show",
-    default: "codex",
+    default: "cat",
     values: BUILTIN_IDS,
     keywords: ["pet", "companion", "character", "mascot"],
   },

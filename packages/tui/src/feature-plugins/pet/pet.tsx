@@ -3,6 +3,7 @@ import { useTerminalDimensions } from "@opentui/solid"
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { useConfig } from "../../config"
 import { useData } from "../../context/data"
+import { ASCII_CAT } from "./pet-builtins"
 import { COFFEE_AFTER, COFFEE_FOR, COLORS, activity, displayState, dominantColor, lastActivity, resolvePet, resolveState, screen } from "./pet-model"
 
 export function Pet(props: { sessionID?: string }) {
@@ -66,7 +67,8 @@ export function Pet(props: { sessionID?: string }) {
       coffeeUntil: coffeeUntil(),
     }),
   )
-  const frames = createMemo(() => pet()?.states[state()] ?? [])
+  const ascii = createMemo(() => (!config.pet.custom?.[config.pet.active] ? ASCII_CAT[state()] : undefined))
+  const frames = createMemo(() => ascii() ?? pet()?.states[state()] ?? [])
   const [index, setIndex] = createSignal(0)
 
   createEffect(() => {
@@ -77,7 +79,14 @@ export function Pet(props: { sessionID?: string }) {
     onCleanup(() => clearInterval(timer))
   })
 
+  const asciiLines = createMemo(() => ascii()?.[index()] ?? [])
+  const asciiColor = createMemo(() => {
+    const color = config.pet.color
+    const hex = color && color !== "default" ? (COLORS[color] ?? (/^#[0-9a-f]{6}$/i.test(color) ? color : undefined)) : undefined
+    return RGBA.fromHex(hex ?? "#d4d4d8")
+  })
   const rows = createMemo(() => {
+    if (ascii()) return []
     const current = tinted()
     const frame = frames()[index()]
     if (!current || !frame) return []
@@ -91,15 +100,22 @@ export function Pet(props: { sessionID?: string }) {
   })
 
   return (
-    <Show when={config.pet.enabled && dimensions().width >= 44 && rows().length > 0}>
+    <Show when={config.pet.enabled && dimensions().width >= 44 && (asciiLines().length > 0 || rows().length > 0)}>
       <box flexDirection="column" flexShrink={0}>
-        <For each={rows()}>
-          {(row) => (
-            <box flexDirection="row">
-              <For each={row}>{(cell) => <text fg={cell.fg} bg={cell.bg}>{cell.ch}</text>}</For>
-            </box>
-          )}
-        </For>
+        <Show
+          when={asciiLines().length > 0}
+          fallback={
+            <For each={rows()}>
+              {(row) => (
+                <box flexDirection="row">
+                  <For each={row}>{(cell) => <text fg={cell.fg} bg={cell.bg}>{cell.ch}</text>}</For>
+                </box>
+              )}
+            </For>
+          }
+        >
+          <For each={asciiLines()}>{(line) => <text fg={asciiColor()}>{line}</text>}</For>
+        </Show>
       </box>
     </Show>
   )

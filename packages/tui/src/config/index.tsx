@@ -347,7 +347,7 @@ export function resolve(
     },
     pet: {
       enabled: input.pet?.enabled ?? false,
-      active: input.pet?.active ?? "codex",
+      active: input.pet?.active ?? "cat",
       color: input.pet?.color ?? "default",
       animations: input.pet?.animations ?? true,
       interval: {

@@ -33,6 +33,14 @@ import { useTheme } from "../context/theme"
 
 const signInDefaults = new Map([["google-ai-plan", { modelID: "gemini-4-hydrogen", variant: "high" }]])
 
+const SORT_MODES = ["all", "top", "cheapest"] as const
+type SortMode = (typeof SORT_MODES)[number]
+const SORT_LABELS: Record<SortMode, string> = {
+  all: "All",
+  top: "Top AA",
+  cheapest: "Cheapest",
+}
+
 const CONFIG_NAMES = ["opencode.json", "opencode.jsonc", "fuckcode.json", "fuckcode.jsonc"]
 
 function configFile() {
@@ -136,6 +144,7 @@ function DialogConnectedModels(props: {
     return undefined
   }
   const [query, setQuery] = createSignal("")
+  const [sortMode, setSortMode] = createSignal<SortMode>("all")
   // Under new designs, favoriting does not reorder the list until the dialog is reopened.
   const favoritesAtOpen = [...local.model.favorite()]
   const favoritePriority = new Set(favoritesAtOpen.map(modelPreferenceKey))
@@ -216,6 +225,12 @@ function DialogConnectedModels(props: {
             searchDescription: newDesigns() ? (provider?.name ?? model.providerID) : undefined,
             searchFooter: newDesigns() ? (trailing(model, favorite) ?? "") : undefined,
             free: isFreeModel(model),
+            score: intelligenceScore(model),
+            cost: isFreeModel(model)
+              ? 0
+              : model.cost?.[0]
+                ? model.cost[0].input + model.cost[0].output
+                : undefined,
             detail: () => <ModelDetail model={model} usage={usage(model)} />,
             onSelect() {
               props.onSelect(model.providerID, model.id)
@@ -305,18 +320,31 @@ function DialogConnectedModels(props: {
           ]
         : []
 
-    if (needle) {
-      const results = prioritizeFavorites(
-        sortModelOptions(
-          fuzzysort.go(needle, modelOptions(), { keys: ["title", "category"] }).map((item) => item.obj),
-          false,
-        ),
-        favoritePriority,
+    const mode = sortMode()
+    const rank = (items: ReturnType<typeof modelOptions>) =>
+      items.toSorted((a, b) =>
+        mode === "top"
+          ? (b.score ?? -1) - (a.score ?? -1)
+          : (a.cost ?? Number.POSITIVE_INFINITY) - (b.cost ?? Number.POSITIVE_INFINITY) ||
+            (b.score ?? -1) - (a.score ?? -1),
       )
+
+    if (needle) {
+      const matched = fuzzysort.go(needle, modelOptions(), { keys: ["title", "category"] }).map((item) => item.obj)
+      const results =
+        mode === "all" ? prioritizeFavorites(sortModelOptions(matched, false), favoritePriority) : rank(matched)
       const llamacppMatches = llamacppOptions.filter((option) =>
         option.title.toLowerCase().includes(needle.toLowerCase()),
       )
       return [...results, ...llamacppMatches]
+    }
+
+    if (mode !== "all") {
+      return rank(modelOptions()).map((option) => ({
+        ...option,
+        category: SORT_LABELS[mode],
+        description: option.providerName,
+      }))
     }
 
     if (!connected()) return prioritizeFavorites(listed, favoritePriority)
@@ -368,6 +396,12 @@ function DialogConnectedModels(props: {
           onTrigger: (option) => {
             local.model.toggleFavorite(option.value as { providerID: string; modelID: string })
           },
+        },
+        {
+          command: "model.dialog.sort",
+          title: () => `sort: ${SORT_LABELS[sortMode()]}`,
+          selection: "none",
+          onTrigger: () => setSortMode((current) => SORT_MODES[(SORT_MODES.indexOf(current) + 1) % SORT_MODES.length]!),
         },
       ]}
       onFilter={setQuery}
