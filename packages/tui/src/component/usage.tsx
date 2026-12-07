@@ -39,6 +39,7 @@ export function useUsageLimits() {
       load: (_refresh = false) => {},
       models: () => [],
       usage: (_model: ModelInfo) => undefined,
+      go: () => undefined,
       served: (_providerID: string) => false,
       unlimited: (_model: ModelInfo) => false,
     }

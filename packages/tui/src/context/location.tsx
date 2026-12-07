@@ -80,5 +80,5 @@ export function useLocation() {
 }
 
 export function useLocationOptional() {
-  return useContext(context)
+  return useContext(LocationContext)
 }
