@@ -23,6 +23,8 @@ Release notes in this repository are generated from git history, not hand-writte
 
 ## [Unreleased]
 
+## [2.0.6] - 2026-12-08
+
 ### Added
 
 - The `hop` plugin: reply and code styles (Caveman and Ponytail, each with a level), model combos that rotate through their members prompt by prompt, and compression of shell tool output.
