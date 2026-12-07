@@ -469,6 +469,22 @@
         "vite": "catalog:",
       },
     },
+    "packages/hop": {
+      "name": "@opencode/hop",
+      "version": "2.4.5",
+      "dependencies": {
+        "@opencode/ai": "workspace:*",
+        "@opencode/core": "workspace:*",
+        "@opencode/plugin": "workspace:*",
+        "@opencode/util": "workspace:*",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@tsconfig/bun": "catalog:",
+        "@types/bun": "catalog:",
+        "@typescript/native": "catalog:",
+      },
+    },
     "packages/http-recorder": {
       "name": "@opencode/http-recorder",
       "version": "2.4.5",
@@ -1941,6 +1957,8 @@
     "@opencode/files": ["@opencode/files@workspace:services/files"],
 
     "@opencode/gui-plugins": ["@opencode/gui-plugins@workspace:packages/gui-plugins"],
+
+    "@opencode/hop": ["@opencode/hop@workspace:packages/hop"],
 
     "@opencode/http-recorder": ["@opencode/http-recorder@workspace:packages/http-recorder"],
 
