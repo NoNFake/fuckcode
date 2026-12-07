@@ -23,6 +23,20 @@ Release notes in this repository are generated from git history, not hand-writte
 
 ## [Unreleased]
 
+### Added
+
+- The `hop` plugin: reply and code styles (Caveman and Ponytail, each with a level), model combos that rotate through their members prompt by prompt, and compression of shell tool output.
+- Settings → Hop in the `/settings` dialog controls the reply and code styles and the active combo; the same values live in `~/.config/fuckcode/hop.json`.
+
+### Changed
+
+- Synced with upstream OpenCode dev (2.4.5): session engine, model discovery, MCP events, embeddings, desktop and TUI updates, and release tooling.
+
+### Fixed
+
+- The TUI crashed on the home screen with `ReferenceError: context is not defined`.
+- Project configuration discovery reads `fuckcode.json`, `fuckcode.jsonc` and the `.fuckcode` directory again after the upstream sync.
+
 ## [2.0.5] - 2026-12-02
 
 ### Added
