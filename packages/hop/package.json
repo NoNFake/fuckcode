@@ -5,7 +5,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./server": "./src/index.ts"
+    "./server": "./src/index.ts",
+    "./tui": "./src/tui.tsx"
   },
   "scripts": {
     "test": "bun test --timeout 30000",

@@ -27,3 +27,9 @@ Config lives at `~/.config/fuckcode/hop.json`. Every section is optional; a miss
 - `toolOutput` compresses shell tool results when token saving is on. `filters` defaults to all three.
 
 Known limits: rotation happens per prompt, so a change applies to the next prompt rather than the running one. There is no instant fallback: if a model fails, the current attempt stays on it and the next prompt moves on.
+
+## /hop
+
+The TUI plugin (`@opencode/hop/tui`) adds a `/hop` slash command that opens a dialog for the reply style, the code style and the active combo. Selecting an option writes `~/.config/fuckcode/hop.json` immediately; cancelling the dialog closes it. Picking `off` or `Combo: none` clears that field.
+
+The dialog rewrites the file from the fields shown, so hand-added keys that hop does not know are dropped, and unknown or invalid files fall back to empty defaults before the first write. Keep the file hand-edited for anything outside the dialog and reopen it after using `/hop`.

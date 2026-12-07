@@ -58,3 +58,33 @@ export function read(): Info {
     return empty
   }
 }
+
+export function set(current: Info, value: string): Info {
+  const [target, ...args] = value.split(":")
+  if (target === "reply" || target === "code") {
+    if (args.length === 1 && args[0] === "off")
+      return { ...current, style: { ...current.style, [target]: undefined } }
+    if (args.length !== 2) return current
+    const style = parseStyle(args[0], args[1])
+    if (style === undefined) return current
+    return { ...current, style: { ...current.style, [target]: style } }
+  }
+  if (target !== "combo" || args.length !== 1) return current
+  if (args[0] === "none") return { ...current, combo: { ...current.combo, active: undefined } }
+  if (current.combo?.combos?.[args[0]] === undefined) return current
+  return { ...current, combo: { ...current.combo, active: args[0] } }
+}
+
+function parseStyle(name: string, level: string): Style | undefined {
+  return Option.getOrUndefined(Schema.decodeUnknownOption(Style)({ name, level }))
+}
+
+export function write(next: Info): void {
+  try {
+    fs.mkdirSync(path.dirname(file()), { recursive: true })
+    const tmp = `${file()}.tmp`
+    fs.writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n")
+    fs.renameSync(tmp, file())
+    cache = undefined
+  } catch {}
+}
