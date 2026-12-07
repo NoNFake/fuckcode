@@ -10,7 +10,7 @@ import { Project } from "../project.js"
 import { AbsolutePath } from "../schema.js"
 import type { Options } from "../config.js"
 
-export const names = ["opencode.json", "opencode.jsonc", "fuckcode.json", "fuckcode.jsonc"]
+export const names = ["opencode.json", "opencode.jsonc"]
 
 /** Eligible sources in priority order, including paths that may appear later. */
 export interface Sources {
@@ -86,10 +86,14 @@ export const discover = Effect.fn("ConfigDiscovery.discover")(function* (options
     { concurrency: "unbounded" },
   )
   const current = yield* fs.resolve(location.directory)
+  // The global config dir is also the server's base configuration location, so it reads its own nested
+  // project entries but never its ancestors'.
   const directories =
-    globalRoots.slice(0, configDirectories.length).includes(current) || options?.project === false
+    options?.project === false
       ? []
-      : yield* fs.up({ targets: ["."], start: location.directory }).pipe(Effect.orDie)
+      : globalRoots.slice(0, configDirectories.length).includes(current)
+        ? [location.directory]
+        : yield* fs.up({ targets: ["."], start: location.directory }).pipe(Effect.orDie)
   const candidates = [".claude", ".agents", ".opencode", ".fuckcode", ...names.toReversed()]
   const discovered = yield* Effect.forEach(
     directories,
@@ -151,11 +155,9 @@ export const discover = Effect.fn("ConfigDiscovery.discover")(function* (options
     preferences,
     global: globalEnabled ? globalDirectory : undefined,
     explicit: options?.file ? AbsolutePath.make(path.resolve(options.file)) : undefined,
-    direct: visible
-      .filter((item) => ![".agents", ".claude", ".opencode", ".fuckcode"].includes(path.basename(item)))
-      .toReversed(),
+    direct: visible.filter((item) => ![".agents", ".claude", ".opencode"].includes(path.basename(item))).toReversed(),
     project: yield* Effect.forEach(
-      visibleEntries.filter((entry) => [".opencode", ".fuckcode"].includes(path.basename(entry.item))).toReversed(),
+      visibleEntries.filter((entry) => path.basename(entry.item) === ".opencode").toReversed(),
       (entry) =>
         entry.missing
           ? Effect.succeed({ path: entry.item, present: false })

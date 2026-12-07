@@ -921,25 +921,6 @@ export function createNextTimelineRowRenderer(input: {
       const variantOnly = previous?.providerID === model.model.providerID && previous.id === model.model.id
       const variant = model.model.variant ?? "default"
 
-      // A model's faster and slower speeds are models of their own ("gpt-5.5-fast"), so moving between them is a
-      // change of speed.
-      const before = previous?.providerID === model.model.providerID && match?.models?.[previous.id]
-
-      if (
-        info &&
-        before &&
-        !variantOnly &&
-        (before.speed?.base ?? previous?.id) === (info.speed?.base ?? model.model.id)
-      )
-        return {
-          lead: undefined,
-          providerID: model.model.providerID,
-          variant: undefined,
-          label: info.speed
-            ? i18n.t("ui.sessionTimeline.notice.speedSwitched", { speed: info.speed.id })
-            : i18n.t("ui.sessionTimeline.notice.speedStandard"),
-        }
-
       return {
         lead: undefined,
         providerID: model.model.providerID,
@@ -1063,7 +1044,7 @@ export function createNextTimelineRowRenderer(input: {
                           component={href() ? "a" : "div"}
                           data-slot="session-timeline-notice"
                           data-outcome={content().outcome}
-                          class={`block w-full truncate ${props.grouped ? "py-1" : ""} text-13-regular leading-text-compact text-v2-text-text-faint ${inset()}`}
+                          class={`block w-full truncate text-13-regular leading-text-compact text-v2-text-text-faint ${inset()}`}
                           classList={{ "cursor-pointer hover:text-v2-text-text-base": clickable() }}
                           href={href()}
                           role={clickable() && !href() ? (shellID() ? "button" : "link") : undefined}
@@ -1095,7 +1076,7 @@ export function createNextTimelineRowRenderer(input: {
                       }
                     >
                       <div data-slot="session-timeline-notice" class={`w-full ${inset()}`}>
-                        <div class="flex min-h-5 min-w-0 items-center gap-2 overflow-hidden">
+                        <div class="flex min-h-4 min-w-0 items-center gap-2 overflow-hidden">
                           <bdi
                             dir="auto"
                             class="shrink-0 text-[13px] font-[530] leading-text-compact tracking-[-0.04px] text-v2-text-text-faint"
