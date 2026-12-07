@@ -12,6 +12,7 @@ describe("Session UI package boundaries", () => {
 
   test("does not declare server runtime dependencies", async () => {
     const pkg = await Bun.file(new URL("../package.json", import.meta.url)).json()
+    // SAFETY: package.json dependency versions are strings; the test only reads keys and asserts the forbidden ones are undefined.
     const dependencies = pkg.dependencies as Record<string, string>
 
     expect(dependencies["@opencode/core"]).toBeUndefined()
@@ -25,6 +26,7 @@ describe("Session UI package boundaries", () => {
 
   test("exports the current Session document surface", async () => {
     const pkg = await Bun.file(new URL("../package.json", import.meta.url)).json()
+    // SAFETY: this package's exports map is a flat string map; the test asserts each expected subpath.
     const exports = pkg.exports as Record<string, string>
 
     expect(exports["./actions"]).toBe("./src/actions.ts")
