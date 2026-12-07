@@ -1,3 +1,4 @@
+import { HopConfig } from "@opencode/hop/config"
 import { createMemo, createSignal } from "solid-js"
 import { useConfig, useNewDesigns } from "../config"
 import { useRichMedia } from "../config/flag"
@@ -18,7 +19,11 @@ type Setting = {
   default: unknown
   /** The default under the `rich_media` flag, when it differs. */
   richMediaDefault?: unknown
-  values?: readonly unknown[]
+  values?: readonly unknown[] | (() => readonly unknown[])
+  /** When set, the current value comes from here instead of the config file. */
+  read?: () => unknown
+  /** When set, changing the value goes through here instead of the config file. */
+  write?: (value: unknown) => void | Promise<void>
   labels?: readonly string[]
   step?: number
   min?: number
@@ -425,6 +430,62 @@ export const settings: Setting[] = [
     keywords: ["pet", "animation", "motion"],
   },
   {
+    title: "Reply style",
+    category: "Hop",
+    path: ["hop", "reply", "style"],
+    description: "System prompt style applied to replies; off turns it off",
+    default: "off",
+    values: () => ["off", ...HopConfig.StyleName.literals],
+    read: () => HopConfig.read().style?.reply?.name ?? "off",
+    write: (value) => save("reply", value),
+    keywords: ["reply", "style", "caveman", "ponytail", "hop"],
+  },
+  {
+    title: "Reply level",
+    category: "Hop",
+    path: ["hop", "reply", "level"],
+    description: "Strength of the reply style; applies only when the style is on",
+    default: "full",
+    values: HopConfig.Level.literals,
+    read: () => HopConfig.read().style?.reply?.level ?? "full",
+    write: (value) => level("reply", value),
+    keywords: ["reply", "level", "lite", "ultra", "hop"],
+  },
+  {
+    title: "Code style",
+    category: "Hop",
+    path: ["hop", "code", "style"],
+    description: "System prompt style applied to code work; off turns it off",
+    default: "off",
+    values: () => ["off", ...HopConfig.StyleName.literals],
+    read: () => HopConfig.read().style?.code?.name ?? "off",
+    write: (value) => save("code", value),
+    keywords: ["code", "style", "caveman", "ponytail", "hop"],
+  },
+  {
+    title: "Code level",
+    category: "Hop",
+    path: ["hop", "code", "level"],
+    description: "Strength of the code style; applies only when the style is on",
+    default: "full",
+    values: HopConfig.Level.literals,
+    read: () => HopConfig.read().style?.code?.level ?? "full",
+    write: (value) => level("code", value),
+    keywords: ["code", "level", "lite", "ultra", "hop"],
+  },
+  {
+    title: "Combo",
+    category: "Hop",
+    path: ["hop", "combo"],
+    description: "Model rotation combo applied to prompts",
+    default: "none",
+    values: () => ["none", ...Object.keys(HopConfig.read().combo?.combos ?? {})],
+    read: () => HopConfig.read().combo?.active ?? "none",
+    write: (value) =>
+      HopConfig.write(HopConfig.set(HopConfig.read(), value === "none" ? "combo:none" : `combo:${value}`)),
+    keywords: ["combo", "model rotation", "hop"],
+  },
+  {
     title: "Developer tools",
     category: "Debug",
     path: ["debug", "devtools"],
@@ -453,8 +514,11 @@ export function DialogConfig(props: { current?: string }) {
   )
   const [selected, setSelected] = createSignal(current)
   const [saving, setSaving] = createSignal(false)
+  // Read-backed settings come from outside the config file, so a write has to force the list to recompute.
+  const [revision, setRevision] = createSignal(0)
 
   const value = (setting: Setting) => {
+    if (setting.read) return setting.read()
     const current = setting.path.reduce<unknown>((result, key) => {
       if (!result || typeof result !== "object") return undefined
       return (result as Record<string, unknown>)[key]
@@ -463,18 +527,22 @@ export function DialogConfig(props: { current?: string }) {
     if (setting.path.join(".") === "theme.name") return themes.selected
     return current ?? (richMedia() && "richMediaDefault" in setting ? setting.richMediaDefault : setting.default)
   }
-  const values = (setting: Setting) =>
-    setting.path.join(".") === "theme.name"
-      ? Object.keys(themes.all()).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }))
-      : setting.values
+  const values = (setting: Setting) => {
+    if (setting.path.join(".") === "theme.name")
+      return Object.keys(themes.all()).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }))
+    if (typeof setting.values === "function") return setting.values()
+    return setting.values
+  }
   const display = (setting: Setting) => {
     const current = value(setting)
     if (setting.format) return setting.format(current)
-    const index = setting.values?.indexOf(current)
+    const choices = values(setting)
+    const index = choices?.indexOf(current)
     return index === undefined || index < 0 ? String(current) : (setting.labels?.[index] ?? String(current))
   }
-  const options = createMemo(() =>
-    settings.map((setting, index) => ({
+  const options = createMemo(() => {
+    revision()
+    return settings.map((setting, index) => ({
       title: setting.title,
       category: setting.category,
       searchText: setting.keywords?.join(" "),
@@ -486,8 +554,8 @@ export function DialogConfig(props: { current?: string }) {
       footerOverhang: newDesigns() ? 2 : undefined,
       detail: newDesigns() ? setting.description : undefined,
       value: index,
-    })),
-  )
+    }))
+  })
 
   async function change(direction: number, index = selected()) {
     if (saving()) return
@@ -499,16 +567,22 @@ export function DialogConfig(props: { current?: string }) {
       : Math.min(setting.max!, Math.max(setting.min!, Number(current) + direction * setting.step!))
     if (next === current) return
     setSaving(true)
-    await config
-      .update((draft) => {
-        const parent = setting.path.slice(0, -1).reduce<Record<string, unknown>>((result, key) => {
-          if (!result[key] || typeof result[key] !== "object") result[key] = {}
-          return result[key] as Record<string, unknown>
-        }, draft)
-        parent[setting.path.at(-1)!] = next
-      })
+    await Promise.resolve(
+      setting.write
+        ? setting.write(next)
+        : config.update((draft) => {
+            const parent = setting.path.slice(0, -1).reduce<Record<string, unknown>>((result, key) => {
+              if (!result[key] || typeof result[key] !== "object") result[key] = {}
+              return result[key] as Record<string, unknown>
+            }, draft)
+            parent[setting.path.at(-1)!] = next
+          }),
+    )
       .catch(toast.error)
-      .finally(() => setSaving(false))
+      .finally(() => {
+        setSaving(false)
+        setRevision((value) => value + 1)
+      })
   }
 
   return (
@@ -546,4 +620,17 @@ export function DialogConfig(props: { current?: string }) {
       ]}
     />
   )
+}
+
+function save(target: "reply" | "code", value: unknown) {
+  const current = HopConfig.read()
+  const next = value === "off" ? `${target}:off` : `${target}:${value}:${current.style?.[target]?.level ?? "full"}`
+  HopConfig.write(HopConfig.set(current, next))
+}
+
+function level(target: "reply" | "code", value: unknown) {
+  const current = HopConfig.read()
+  const style = current.style?.[target]
+  if (style === undefined) return
+  HopConfig.write(HopConfig.set(current, `${target}:${style.name}:${value}`))
 }
