@@ -1,10 +1,10 @@
 import type { ModelInfo, SessionMessageAssistant } from "@opencode/client"
 import { TextAttributes } from "@opentui/core"
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js"
-import { useData } from "../context/data"
+import { useData, useDataOptional } from "../context/data"
 import { Keymap } from "../context/keymap"
 import { useLocal } from "../context/local"
-import { useLocation } from "../context/location"
+import { useLocationOptional } from "../context/location"
 import { useTheme } from "../context/theme"
 import { SplitBorder } from "../ui/border"
 import { Link } from "../ui/link"
@@ -30,8 +30,19 @@ import {
  * with every request, and keeps showing the ones already loaded meanwhile.
  */
 export function useUsageLimits() {
-  const data = useData()
-  const location = useLocation()
+  const data = useDataOptional()
+  const location = useLocationOptional()
+  // Mounted outside the app's Data/Location providers (such as standalone feature-plugin tests), so stay inert.
+  if (!data || !location)
+    return {
+      info: () => undefined,
+      load: (_refresh = false) => {},
+      models: () => [],
+      usage: (_model: ModelInfo) => undefined,
+      go: () => undefined,
+      served: (_providerID: string) => false,
+      unlimited: (_model: ModelInfo) => false,
+    }
   const ref = () => location.ref ?? data.location.default()
   const providers = createMemo(() => new Map((data.location.provider.list(ref()) ?? []).map((item) => [item.id, item])))
   const info = () => data.location.usage.limits(ref())
@@ -48,6 +59,8 @@ export function useUsageLimits() {
     },
     models: () => data.location.model.list(ref()) ?? [],
     usage,
+    /** The workspace's Go allowance, shown at the top of `/usage`. */
+    go: () => info()?.go,
     served: (providerID: string) => servedByConsole(providers().get(providerID)),
     /** A paid model OpenCode Console serves without any limit on it. */
     unlimited: (model: ModelInfo) =>
@@ -83,9 +96,15 @@ export function DialogUsage() {
       })
       .toSorted((a, b) => a.model.name.localeCompare(b.model.name)),
   )
+  // The Go allowance comes first, above the Console limits.
+  const go = createMemo(() => {
+    const value = limits.go()
+    if (!value) return []
+    return GO_WINDOWS.map(([window, title]) => ({ title, value: `go:${window}`, meter: value[window] }))
+  })
   // Spend shared between models would look counted twice on every row, so only the selected one shows it.
   const [active, setActive] = createSignal<string>()
-  const selected = () => active() ?? (rows()[0] ? key(rows()[0].model) : undefined)
+  const selected = () => active() ?? go()[0]?.value ?? (rows()[0] ? key(rows()[0].model) : undefined)
   const resets = () => Math.min(...rows().map((row) => row.usage.resetsAt))
 
   return (
@@ -96,18 +115,32 @@ export function DialogUsage() {
             title="Usage"
             description={[
               info().workspace.name ? `Workspace: ${info().workspace.name}` : undefined,
-              rows().length > 0 ? `Resets ${formatReset(resets())}` : undefined,
+              rows().length > 0
+                ? `${go().length > 0 ? "Console limits reset" : "Resets"} ${formatReset(resets())}`
+                : undefined,
             ]
               .filter(Boolean)
               .join(" · ")}
             placeholder="Search models"
-            options={rows().map((row) => ({
-              title: row.model.name,
-              value: key(row.model),
-              footer: selected() === key(row.model) ? `${formatDollars(row.usage.left)} left` : undefined,
-              footerColor: row.level === "out" || row.level === "reached" ? theme.text.feedback.error.base : undefined,
-              onSelect: () => dialog.replace(() => <DialogUsageModel model={row.model} />),
-            }))}
+            options={[
+              ...go().map((row) => ({
+                title: row.title,
+                value: row.value,
+                category: "OpenCode Go",
+                description: `resets ${formatReset(row.meter.resetsAt)}`,
+                footer: `${Math.round(row.meter.percent)}% used`,
+                footerColor: row.meter.limited ? theme.text.feedback.error.base : undefined,
+              })),
+              ...rows().map((row) => ({
+                title: row.model.name,
+                value: key(row.model),
+                category: go().length > 0 ? "Console limits" : undefined,
+                footer: selected() === key(row.model) ? `${formatDollars(row.usage.left)} left` : undefined,
+                footerColor:
+                  row.level === "out" || row.level === "reached" ? theme.text.feedback.error.base : undefined,
+                onSelect: () => dialog.replace(() => <DialogUsageModel model={row.model} />),
+              })),
+            ]}
             onMove={(option) => setActive(option.value)}
             emptyView={
               <box paddingLeft={DIALOG_LIST_INSET} paddingRight={DIALOG_LIST_INSET}>
@@ -205,6 +238,12 @@ export function DialogUsageModel(props: { model: ModelInfo }) {
     </DialogLayout>
   )
 }
+
+const GO_WINDOWS = [
+  ["rolling", "5-hour"],
+  ["weekly", "Weekly"],
+  ["monthly", "Monthly"],
+] as const
 
 // Each warning shows once per model while OpenCode runs, however many sessions use the model.
 const warned = new Set<string>()

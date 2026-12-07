@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test"
-import { LLMClient, LanguageModel, Message, ToolDefinition } from "@opencode/ai/effect"
-import { OpenAI } from "@opencode/ai/providers"
+import { AI, LanguageModel, ToolDefinition, TextPart } from "@opencode/ai/effect"
+import { Api } from "@opencode/ai/internal"
+import { openai } from "@opencode/ai/providers"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
-import { llmClient } from "@opencode/core/effect/app-node-platform"
+import { aiClient } from "@opencode/core/effect/app-node-platform"
 import { Instructions } from "@opencode/core/instructions/index"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { Location } from "@opencode/core/location"
@@ -23,12 +24,26 @@ import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SessionSchema } from "@opencode/core/session/schema"
 import { SessionStore } from "@opencode/core/session/store"
+import { Token } from "@opencode/core/util/token"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { DateTime, Deferred, Effect, Fiber, Schema } from "effect"
 import { testEffect } from "./lib/effect"
 
 const decode = (checkpoint: { readonly native: { readonly messages: unknown } }) =>
   Schema.decodeUnknownSync(SessionHistory.NativeWindow)(checkpoint.native.messages)
+
+// Roughly `tokens` estimated tokens of filler. Words, not one repeated character: gpt-tokenizer packs a long run of
+// the same character far denser than the character count suggests and takes minutes over it.
+const tokenText = (tokens: number) => {
+  let low = 0
+  let high = tokens + 1
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2)
+    if (Token.estimate("a ".repeat(mid)) < tokens) low = mid + 1
+    else high = mid
+  }
+  return "a ".repeat(low)
+}
 
 const it = testEffect(
   AppNodeBuilder.build(
@@ -41,7 +56,7 @@ const it = testEffect(
       SessionCompaction.node,
       SessionModelRequest.node,
       PluginHooks.node,
-      llmClient,
+      aiClient,
     ]),
     [
       Bus.node.replace(Bus.configured({ persist: true })),
@@ -139,20 +154,16 @@ const setup = Effect.fnUntraced(function* (options: { endpoint?: boolean } = {})
         void server.stop(true)
       }),
   )
-  const native = OpenAI.configure({ apiKey: "fixture", baseURL: server.url.toString() }).responses("gpt-5.4-mini")
-  const model = SessionRunnerModel.resolved(
-    endpoint
-      ? LanguageModel.update(native, {
-          route: native.route.with({ compact: { endpoint: native.route.compact.endpoint } }),
-        })
-      : native,
-    {
-      capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
-      cost: [],
-      limit: { context: 200_000, output: 32_000 },
-      compaction: { type: "native" },
-    },
-  )
+  const native = openai({ apiKey: "fixture", baseURL: server.url.toString() }).model("gpt-5.4-mini")
+  // The model's API record, read the way a resolved model reads it.
+  const record = yield* Api.resolveBaseURL(native)
+  const endpointOnly: Api.Language = { ...record, compact: { endpoint: record.compact?.endpoint } }
+  const model = SessionRunnerModel.resolved(endpoint ? LanguageModel.update(native, { api: endpointOnly }) : native, {
+    capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
+    cost: [],
+    limit: { context: 200_000, output: 32_000 },
+    compaction: { type: "native" },
+  })
   const sessionID = SessionSchema.ID.create()
   yield* db
     .insert(ProjectTable)
@@ -272,7 +283,7 @@ it.live(
         tools: context.tools,
         ...SessionModelRequest.baseTranscript({ ...context, agent: context.agent.info }),
       })
-      const client = yield* LLMClient.Service
+      const client = yield* AI.Service
       yield* client.generate(prepared.request, prepared.options)
       expect(JSON.stringify(fixture.bodies[1])).toContain("encrypted_1")
       expect(JSON.stringify(fixture.bodies[1])).toContain("Current instructions")
@@ -283,7 +294,7 @@ it.live(
         decode(second)
           .filter((message) => message.role === "user")
           .map((message) => message.content),
-      ).toEqual([[Message.text("First real user request")], [Message.text("Second real user request")]])
+      ).toEqual([[TextPart.make("First real user request")], [TextPart.make("Second real user request")]])
       expect(JSON.stringify(second.native.messages)).not.toContain("encrypted_1")
       expect(yield* fixture.store.get(fixture.sessionID)).toMatchObject({ tokens: { input: 40, output: 8 } })
       // Nothing new since the checkpoint is not compactable, exactly like a fresh local summary.
@@ -333,7 +344,7 @@ it.live("manual and automatic endpoint compaction keep the provider replacement 
     yield* fixture.prompt("Later user")
     expect(yield* fixture.overflow).toEqual({ status: "completed" })
     const replacement = decode(yield* fixture.checkpoint)
-    expect(replacement[0]?.content).toEqual([Message.text("endpoint retained")])
+    expect(replacement[0]?.content).toEqual([TextPart.make("endpoint retained")])
     expect(JSON.stringify(replacement)).not.toContain("Original user")
     expect(fixture.state.calls).toBe(2)
     expect(fixture.headers[0]?.get("x-http-hook")).toBe("compaction")
@@ -402,7 +413,7 @@ it.live("compaction hooks supply the summary instead of provider compaction", ()
 )
 
 test("retained user budget counts attachments and drops whole oldest messages", () => {
-  const model = SessionRunnerModel.resolved(OpenAI.responses("gpt-5.4-mini"), {
+  const model = SessionRunnerModel.resolved(openai().model("gpt-5.4-mini"), {
     capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
     cost: [],
     limit: { context: 200_000, output: 32_000 },
@@ -415,11 +426,11 @@ test("retained user budget counts attachments and drops whole oldest messages", 
       time: { created: DateTime.makeUnsafe(0) },
     })
   const newest = {
-    ...user("x".repeat(63_000 * 4)),
+    ...user(tokenText(64_000)),
     files: [{ mime: "image/png", data: "aGVsbG8=", source: { type: "inline" as const } }],
   }
   expect(SessionCompaction.recentUserMessages([user("old"), newest], model, 64_000)).toEqual([])
   expect(
-    SessionCompaction.recentUserMessages([user("x".repeat(63_000 * 4)), { ...newest, text: "new" }], model, 64_000),
+    SessionCompaction.recentUserMessages([user(tokenText(63_000)), { ...newest, text: "new" }], model, 64_000),
   ).toHaveLength(1)
 })

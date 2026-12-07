@@ -1,16 +1,14 @@
 import { Button } from "@opencode/ui/button"
 import { Badge } from "@opencode/ui/badge"
 import { useDialog } from "@opencode/ui/context/dialog"
+import { Dialog, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
 import { Icon } from "@opencode/ui/icon"
 import { IconButton } from "@opencode/ui/icon-button"
 import { Menu } from "@opencode/ui/menu"
-import { OpenCodeLogo } from "@/providers/opencode-logo"
 import { showToast } from "@/shell/notifications/toast"
 import { popularProviders, useProviders } from "@/providers/catalog/providers"
-import { consoleProviderGroup } from "@/providers/catalog/console"
 import { useIntegrations } from "@/providers/catalog/integrations"
 import { createEffect, createMemo, createSignal, on, untrack, type Component, For, type JSX, Show } from "solid-js"
-import { createStore } from "solid-js/store"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useServerSDK } from "@/runtime/server/client"
 import { formatServerError } from "@/runtime/server/errors"
@@ -20,13 +18,16 @@ import { ProviderModelIcon } from "@/providers/models/provider-group"
 import { SettingsList } from "@/settings/list"
 import { activeProviderAccount, providerAccounts, type ProviderAccount } from "./accounts"
 import { AccountNameInput } from "./account-name"
+import { SettingsGoUsage } from "./go-usage"
 import { useProviderAccountActions } from "./account-actions"
 import {
+  availableProviders,
   connectedProviders,
-  createProviderDisconnectState,
-  transitionProviderDisconnect,
-  type ProviderDisconnectEffect,
-  type ProviderDisconnectEvent,
+  createSettingsProvidersState,
+  providerAccountView,
+  transitionSettingsProviders,
+  type SettingsProvidersEffect,
+  type SettingsProvidersEvent,
 } from "./machine"
 import "@/settings/settings.css"
 
@@ -35,7 +36,6 @@ type ProviderSource = "env" | "api" | "account" | "config" | "custom"
 type ProviderItem = ReturnType<ReturnType<typeof useProviders>["connected"]>[number]
 
 const PROVIDER_NOTES = [
-  { match: (id: string) => id === "opencode", key: "dialog.provider.opencode.note" },
   { match: (id: string) => id === "opencode-go", key: "dialog.provider.opencodeGo.tagline" },
   { match: (id: string) => id === "anthropic", key: "dialog.provider.anthropic.note" },
   { match: (id: string) => id === "claude-agent", key: "dialog.provider.claudeAgent.note" },
@@ -59,25 +59,61 @@ export const SettingsProviders: Component<{
   const providerConnect = useProviderConnectController()
   const accountActions = useProviderAccountActions(() => props.directory)
 
-  const [state, setState] = createStore<{
-    consoleExpanded: boolean
-    credentialID?: string
-    renaming?: string
-    held?: ProviderItem[]
-  }>({
-    consoleExpanded: false,
-  })
+  const [pageState, setPageState] = createSignal(createSettingsProvidersState<ProviderItem>())
+  const accountView = createMemo(() => providerAccountView(pageState()))
 
-  const [disconnects, setDisconnects] = createSignal(createProviderDisconnectState())
-
-  const dispatch = (event: ProviderDisconnectEvent) => {
-    const result = transitionProviderDisconnect(untrack(disconnects), event)
-    setDisconnects(result.state)
-    result.effects.forEach(run)
+  const dispatch = (event: SettingsProvidersEvent<ProviderItem>) => {
+    const result = transitionSettingsProviders(untrack(pageState), event)
+    setPageState(result.state)
+    result.effects.forEach(
+      (effect) => void Promise.try(() => run(effect)).catch((cause: unknown) => console.error(cause)),
+    )
   }
 
   // Results that arrive after Settings closes still report through a toast, as the user asked for the change.
-  const run = (effect: ProviderDisconnectEffect) => {
+  const run = (effect: SettingsProvidersEffect) => {
+    if (effect.type === "dialog.open") {
+      providerConnect.select(effect.provider)
+      void dialog.show(
+        () => (
+          <DialogConnectProvider
+            directory={props.directory}
+            defaultLocation={props.directory === undefined}
+            controller={providerConnect}
+            onConnected={(providerID) => dispatch({ type: "provider.reconnected", providerID })}
+          />
+        ),
+        () => dispatch({ type: "dialog.closed", attempt: effect.attempt }),
+      )
+
+      return
+    }
+
+    if (effect.type === "catalog.refresh") {
+      void accountActions
+        .refresh()
+        .catch(() => undefined)
+        .finally(() => dispatch({ type: "dialog.refresh.settled", attempt: effect.attempt }))
+
+      return
+    }
+
+    // The actions toast their own request failures; anything else they throw still settles the menus.
+    if (effect.type === "account.activate.run" || effect.type === "account.remove.run") {
+      const input = { integrationID: effect.integrationID, provider: effect.providerName, account: effect.account }
+      void Promise.try(() =>
+        effect.type === "account.activate.run"
+          ? accountActions.activate(input)
+          : accountActions.remove({ ...input, final: effect.final }),
+      )
+        .catch((error) =>
+          showToast({ title: language.t("common.requestFailed"), description: formatServerError(error, language.t) }),
+        )
+        .finally(() => dispatch({ type: "account.settled", attempt: effect.attempt }))
+
+      return
+    }
+
     if (effect.type === "disconnect.run") {
       void serverSdk.api.integration
         .get({
@@ -139,32 +175,12 @@ export const SettingsProviders: Component<{
     return integrations.list().find((entry) => entry.id === id)
   }
 
-  const connect = (provider?: string) => {
-    // The list stays as it was while the dialog connects, so a new sign-in that briefly drops the
-    // Console workspace providers from the catalog can't flash rows behind the dialog.
-    setState("held", available())
-    providerConnect.select(provider)
-    void dialog.show(
-      () => (
-        <DialogConnectProvider
-          directory={props.directory}
-          defaultLocation={props.directory === undefined}
-          controller={providerConnect}
-          onConnected={(providerID) => dispatch({ type: "provider.reconnected", providerID })}
-        />
-      ),
-      () =>
-        void accountActions
-          .refresh()
-          .catch(() => undefined)
-          .finally(() => setState("held", undefined)),
-    )
-  }
+  // The list stays as it was while the dialog connects, so a new sign-in that briefly drops the
+  // Console workspace providers from the catalog can't flash rows behind the dialog.
+  const connect = (provider?: string) => dispatch({ type: "dialog.opened", provider, catalog: untrack(available) })
 
-  const available = createMemo(() => {
-    if (state.held) return state.held
+  const liveAvailable = createMemo(() => {
     const connected = providers.connected()
-    const managedConsole = consoleProviderGroup(connected)
 
     const consoleConnected = integrations
       .list()
@@ -175,12 +191,13 @@ export const SettingsProviders: Component<{
       .filter(
         (provider) =>
           provider.id !== "opencode" ||
-          managedConsole !== undefined ||
           consoleConnected ||
           Object.values(provider.models).some((model) => model.cost.input > 0),
       )
       .toSorted((a, b) => Number(b.id === "opencode-go") - Number(a.id === "opencode-go"))
   })
+
+  const available = createMemo(() => availableProviders(pageState(), liveAvailable()))
 
   // Tells the machine which providers the server catalog lists, so a confirmed removal stops hiding a
   // provider once the server drops it and shows it again if it is later reconnected.
@@ -191,18 +208,12 @@ export const SettingsProviders: Component<{
     ),
   )
 
-  const connected = createMemo(() => connectedProviders(disconnects(), available()))
+  const connected = createMemo(() => connectedProviders(pageState(), available()))
 
-  const consoleGroup = createMemo(() => consoleProviderGroup(available()))
-
-  const displayed = createMemo(() => {
-    const group = consoleGroup()
-
-    if (!group) return connected()
-    const grouped = new Set(group.providers.filter((item) => item.id !== group.root.id).map((item) => item.id))
-
-    return connected().filter((item) => !grouped.has(item.id))
-  })
+  // The signed-in Console workspace's own providers connect through its sign-in: the `opencode` row manages and
+  // disconnects them, so their rows lead to their models instead. OpenCode Go keeps its own row.
+  const workspaceOwned = (item: ProviderItem) =>
+    item.integrationID === CONSOLE_INTEGRATION && item.id !== CONSOLE_INTEGRATION && item.id !== "opencode-go"
 
   const popular = createMemo(() => {
     const connectedIDs = new Set(connected().map((p) => p.id))
@@ -210,10 +221,13 @@ export const SettingsProviders: Component<{
     // key, including one imported from a v1 auth.json, makes Zen "connected" without any account, so
     // the Popular list keeps the sign-in row until the active credential is an OAuth grant. Until the
     // integration list arrives the row is still the models.dev Zen provider, so dedupe it as before.
+    // OpenCode Go connects through OpenCode, so it's only listed for people who already saved a Go key.
     const account = integrations.list().find((entry) => entry.id === CONSOLE_INTEGRATION)
+    const go = integrations.list().find((entry) => entry.id === "opencode-go")
 
     const items = providers
       .popular()
+      .filter((p) => p.id !== "opencode-go" || !!go?.connections.some((connection) => connection.type === "credential"))
       .filter((p) => {
         if (p.id !== CONSOLE_INTEGRATION || !account) return !connectedIDs.has(p.id)
 
@@ -277,38 +291,79 @@ export const SettingsProviders: Component<{
   const note = (id: string) => PROVIDER_NOTES.find((item) => item.match(id))?.key
 
   const disconnect = (item: ProviderItem, name: string) => {
-    const group = consoleGroup()
+    // Signing out of the Console removes every provider its sign-in brought.
+    const bound =
+      item.id === CONSOLE_INTEGRATION && item.integrationID === CONSOLE_INTEGRATION
+        ? available().filter((provider) => provider.integrationID === CONSOLE_INTEGRATION)
+        : [item]
+
+    const account = activeProviderAccount(integration(item))
+
+    void dialog.push(() => (
+      <DialogConfirmProviderRemoval
+        title={language.t("settings.providers.disconnect.title", { provider: name })}
+        description={
+          bound.length > 1 && account?.method === "oauth"
+            ? language.plural("settings.providers.disconnect.consoleDescription", bound.length, {
+                count: bound.length,
+                workspace: account.label,
+              })
+            : language.t("settings.providers.disconnect.description")
+        }
+        action={language.t("common.disconnect")}
+        onConfirm={() =>
+          dispatch({
+            type: "disconnect.requested",
+            providerIDs: bound.map((provider) => provider.id),
+            integrationID: item.integrationID ?? item.id,
+            providerName: name,
+          })
+        }
+      />
+    ))
+  }
+
+  const activate = (provider: ProviderItem, providerName: string, account: ProviderAccount) =>
     dispatch({
-      type: "disconnect.requested",
-      providerIDs: group?.root.id === item.id ? group.providers.map((provider) => provider.id) : [item.id],
-      integrationID: item.integrationID ?? item.id,
-      providerName: name,
-    })
-  }
-
-  const activate = async (provider: ProviderItem, providerName: string, account: ProviderAccount) => {
-    if (activeProviderAccount(integration(provider))?.id === account.id) return
-    setState({ credentialID: account.id, held: available() })
-    await accountActions.activate({ integrationID: provider.integrationID ?? provider.id, provider: providerName, account })
-    setState({ credentialID: undefined, held: undefined })
-  }
-
-  const remove = async (provider: ProviderItem, providerName: string, account: ProviderAccount) => {
-    setState({ credentialID: account.id, held: available() })
-    await accountActions.remove({
+      type: "account.activate.requested",
       integrationID: provider.integrationID ?? provider.id,
-      provider: providerName,
+      providerName,
       account,
-      final: providerAccounts(integration(provider)).length === 1,
+      activeCredentialID: activeProviderAccount(integration(provider))?.id,
+      catalog: untrack(available),
     })
-    setState({ credentialID: undefined, held: undefined })
-  }
 
-  function AccountMenu(menuProps: { provider: ProviderItem; name?: string }) {
+  const remove = (provider: ProviderItem, providerName: string, account: ProviderAccount) =>
+    void dialog.push(() => (
+      <DialogConfirmProviderRemoval
+        title={language.t("settings.providers.account.remove.title", { account: account.label })}
+        description={language.t(
+          providerAccounts(integration(provider)).length === 1
+            ? "settings.providers.account.remove.finalDescription"
+            : "settings.providers.account.remove.description",
+          { provider: providerName },
+        )}
+        action={language.t("dialog.provider.accounts.remove")}
+        // The account list can change while the dialog is open, so whether this is the last one is read on confirm.
+        onConfirm={() =>
+          dispatch({
+            type: "account.remove.requested",
+            integrationID: provider.integrationID ?? provider.id,
+            providerName,
+            account,
+            final: providerAccounts(integration(provider)).length === 1,
+            catalog: untrack(available),
+          })
+        }
+      />
+    ))
+
+  // The accounts belong to the integration, so the menu and its toasts name the integration.
+  function AccountMenu(menuProps: { provider: ProviderItem }) {
     const accounts = () => providerAccounts(integration(menuProps.provider))
     const active = () => activeProviderAccount(integration(menuProps.provider))
-    const name = () => menuProps.name ?? menuProps.provider.name
-    const renaming = () => accounts().find((account) => account.id === state.renaming)
+    const name = () => integration(menuProps.provider)?.name ?? menuProps.provider.name
+    const renaming = () => accounts().find((account) => account.id === accountView().renaming)
 
     return (
       <Show
@@ -322,7 +377,7 @@ export const SettingsProviders: Component<{
             value={account().label}
             class="settings-provider-account-input"
             onSave={(label) => accountActions.rename(account(), label)}
-            onClose={() => setState("renaming", undefined)}
+            onClose={() => dispatch({ type: "account.rename.closed" })}
           />
         )}
       </Show>
@@ -350,7 +405,7 @@ export const SettingsProviders: Component<{
             aria-label={language.t("settings.providers.account.manage", { provider: name() })}
           >
             <span>{active()?.label}</span>
-            <Icon name="chevron-down" size="small" />
+            <Icon name="chevron-down" />
           </Menu.Trigger>
           <Menu.Portal>
             <Menu.Content class="settings-provider-account-menu" onEscapeKeyDown={(event) => event.stopPropagation()}>
@@ -362,12 +417,12 @@ export const SettingsProviders: Component<{
                   onChange={(credentialID) => {
                     const account = accounts().find((item) => item.id === credentialID)
 
-                    if (account) void activate(menuProps.provider, name(), account)
+                    if (account) activate(menuProps.provider, name(), account)
                   }}
                 >
                   <For each={accounts()}>
                     {(account) => (
-                      <Menu.RadioItem value={account.id} closeOnSelect disabled={state.credentialID !== undefined}>
+                      <Menu.RadioItem value={account.id} closeOnSelect disabled={accountView().busy}>
                         <span class="settings-provider-account-label">{account.label}</span>
                       </Menu.RadioItem>
                     )}
@@ -375,8 +430,8 @@ export const SettingsProviders: Component<{
                 </Menu.RadioGroup>
               </Menu.Group>
               <Menu.Separator />
-              <Menu.Item disabled={state.credentialID !== undefined} onSelect={() => connect(menuProps.provider.id)}>
-                <Icon name="plus" size="small" class="shrink-0" />
+              <Menu.Item disabled={accountView().busy} onSelect={() => connect(menuProps.provider.id)}>
+                <Icon name="plus" class="shrink-0" />
                 {language.t("settings.providers.account.add")}
               </Menu.Item>
             </Menu.Content>
@@ -388,19 +443,25 @@ export const SettingsProviders: Component<{
             variant="ghost-muted"
             size="large"
             icon={<Icon name="outline-dots" />}
-            disabled={state.credentialID !== undefined || !active()}
+            disabled={accountView().busy || !active()}
             aria-label={language.t("dialog.provider.accounts.options", { account: active()?.label ?? "" })}
           />
           <Menu.Portal>
-            <Menu.Content onCloseAutoFocus={(event) => state.renaming && event.preventDefault()}>
-              <Menu.Item onSelect={() => setState("renaming", active()?.id)}>
+            <Menu.Content onCloseAutoFocus={(event) => accountView().renaming && event.preventDefault()}>
+              <Menu.Item
+                onSelect={() => {
+                  const account = active()
+
+                  if (account) dispatch({ type: "account.rename.started", credentialID: account.id })
+                }}
+              >
                 {language.t("common.rename")}
               </Menu.Item>
               <Menu.Item
                 onSelect={() => {
                   const account = active()
 
-                  if (account) void remove(menuProps.provider, name(), account)
+                  if (account) remove(menuProps.provider, name(), account)
                 }}
               >
                 {language.t("dialog.provider.accounts.remove")}
@@ -429,142 +490,70 @@ export const SettingsProviders: Component<{
           <h3 class="settings-section-title">{language.t("settings.providers.section.connected")}</h3>
           <SettingsList variant="catalog">
             <Show
-              when={displayed().length > 0}
+              when={connected().length > 0}
               fallback={<div class="settings-provider-empty">{language.t("settings.providers.connected.empty")}</div>}
             >
-              <For each={displayed()}>
-                {(item) => {
-                  const managedGroup = () => (consoleGroup()?.root.id === item.id ? consoleGroup() : undefined)
+              <For each={connected()}>
+                {(item) => (
+                  <div class="settings-provider-row group">
+                    <div class="settings-provider-lead">
+                      <ProviderModelIcon provider={item} class="settings-provider-icon shrink-0" />
 
-                  return (
+                      <div class="settings-provider-main">
+                        <span class="settings-provider-name truncate">{item.name}</span>
+                        <Badge>{type(item)}</Badge>
+                      </div>
+                    </div>
+                    <Show when={item.id === "opencode-go"}>
+                      <SettingsGoUsage directory={props.directory} />
+                    </Show>
                     <Show
-                      when={managedGroup()}
+                      when={!workspaceOwned(item)}
                       fallback={
-                        <div class="settings-provider-row group">
-                          <div class="settings-provider-lead">
-                            <ProviderModelIcon provider={item} class="settings-provider-icon shrink-0" />
-
-                            <div class="settings-provider-main">
-                              <span class="settings-provider-name truncate">
-                                {item.name}
-                              </span>
-                              <Badge>{type(item)}</Badge>
-                            </div>
-                          </div>
-                          <Show
-                            when={canManageAccounts(item)}
-                            fallback={
-                              <Show
-                                when={canDisconnect(item)}
-                                fallback={
-                                  <span class="settings-provider-env-hint">
-                                    {language.t("settings.providers.connected.environmentDescription")}
-                                  </span>
-                                }
-                              >
-                                <Button size="normal" variant="ghost-muted" onClick={() => disconnect(item, item.name)}>
-                                  {language.t("common.disconnect")}
-                                </Button>
-                              </Show>
-                            }
-                          >
-                            <Show when={activeProviderAccount(integration(item))?.status}>
-                              {(status) => (
-                                <Button
-                                  size="normal"
-                                  variant="ghost-muted"
-                                  class="text-[var(--v2-state-fg-warning)]"
-                                  title={status().message}
-                                  onClick={() => connect(item.id)}
-                                >
-                                  {language.t("dialog.provider.needsSignIn")}
-                                </Button>
-                              )}
-                            </Show>
-                            <AccountMenu provider={item} />
-                          </Show>
-                        </div>
+                        <Show when={props.onSelectProvider}>
+                          {(select) => (
+                            <Button size="normal" variant="ghost-muted" onClick={() => select()(item.id)}>
+                              {language.t("settings.models.title")}
+                            </Button>
+                          )}
+                        </Show>
                       }
                     >
-                      {(group) => (
-                        <div class="settings-provider-console group">
-                          <div class="settings-provider-console-header">
-                            <div class="settings-provider-lead">
-                              <OpenCodeLogo class="settings-provider-icon size-4 shrink-0" />
-                              <div class="settings-provider-console-summary">
-                                <div class="settings-provider-main">
-                                  <span class="settings-provider-name truncate">
-                                    {language.t("provider.connect.opencode.name")}
-                                  </span>
-                                  <Badge>{group().workspace}</Badge>
-                                </div>
-                                <Show when={group().providers.length > 1}>
-                                  <button
-                                    type="button"
-                                    class="settings-provider-console-toggle"
-                                    aria-expanded={state.consoleExpanded}
-                                    onClick={() => setState("consoleExpanded", (value) => !value)}
-                                  >
-                                    <span>
-                                      {language.plural(
-                                        "settings.providers.console.available",
-                                        group().providers.length,
-                                        { count: group().providers.length },
-                                      )}
-                                    </span>
-                                    <Icon
-                                      name="chevron-right"
-                                      size="small"
-                                      classList={{
-                                        "settings-provider-console-chevron": true,
-                                        open: state.consoleExpanded,
-                                      }}
-                                    />
-                                  </button>
-                                </Show>
-                              </div>
-                            </div>
-                            <Show
-                              when={canManageAccounts(item)}
-                              fallback={
-                                <Button
-                                  size="normal"
-                                  variant="ghost-muted"
-                                  onClick={() => disconnect(item, language.t("provider.connect.opencode.name"))}
-                                >
-                                  {language.t("common.disconnect")}
-                                </Button>
-                              }
-                            >
-                              <AccountMenu provider={item} name={language.t("provider.connect.opencode.name")} />
-                            </Show>
-                          </div>
-                          <Show when={state.consoleExpanded}>
-                            <div class="settings-provider-console-list">
-                              <div class="settings-provider-console-separator" aria-hidden="true" />
-                              <For each={group().providers}>
-                                {(provider) => (
-                                  <button
-                                    type="button"
-                                    class="settings-provider-console-item"
-                                    onClick={() => props.onSelectProvider?.(provider.id)}
-                                  >
-                                    <span>{provider.name.slice(group().prefix.length)}</span>
-                                    <Icon
-                                      name="chevron-right"
-                                      size="small"
-                                      class="settings-provider-console-item-chevron"
-                                    />
-                                  </button>
-                                )}
-                              </For>
-                            </div>
+                      <Show
+                        when={canManageAccounts(item)}
+                        fallback={
+                          <Show
+                            when={canDisconnect(item)}
+                            fallback={
+                              <span class="settings-provider-env-hint">
+                                {language.t("settings.providers.connected.environmentDescription")}
+                              </span>
+                            }
+                          >
+                            <Button size="normal" variant="ghost-muted" onClick={() => disconnect(item, item.name)}>
+                              {language.t("common.disconnect")}
+                            </Button>
                           </Show>
-                        </div>
-                      )}
+                        }
+                      >
+                        <Show when={activeProviderAccount(integration(item))?.status}>
+                          {(status) => (
+                            <Button
+                              size="normal"
+                              variant="ghost-muted"
+                              class="text-[var(--v2-state-fg-warning)]"
+                              title={status().message}
+                              onClick={() => connect(item.id)}
+                            >
+                              {language.t("dialog.provider.needsSignIn")}
+                            </Button>
+                          )}
+                        </Show>
+                        <AccountMenu provider={item} />
+                      </Show>
                     </Show>
-                  )
-                }}
+                  </div>
+                )}
               </For>
             </Show>
           </SettingsList>
@@ -581,9 +570,7 @@ export const SettingsProviders: Component<{
 
                     <div class="settings-provider-copy">
                       <div class="settings-provider-main">
-                        <span class="settings-provider-name">
-                          {item.name}
-                        </span>
+                        <span class="settings-provider-name">{item.name}</span>
                         <Show when={item.id === "opencode" || item.id === "opencode-go"}>
                           <Badge>{language.t("dialog.provider.tag.recommended")}</Badge>
                         </Show>
@@ -607,5 +594,38 @@ export const SettingsProviders: Component<{
         </div>
       </div>
     </>
+  )
+}
+
+// The row leaves the list as soon as the removal starts, so the dialog closes before the request settles.
+function DialogConfirmProviderRemoval(props: {
+  title: string
+  description: string
+  action: string
+  onConfirm: () => void
+}) {
+  const dialog = useDialog()
+  const language = useLanguage()
+
+  const confirm = () => {
+    if (dialog.closing) return
+    dialog.close()
+    props.onConfirm()
+  }
+
+  return (
+    <Dialog fit>
+      <DialogHeader hideClose>
+        <DialogTitleGroup title={props.title} description={props.description} />
+      </DialogHeader>
+      <DialogFooter>
+        <Button variant="ghost" autofocus disabled={dialog.closing} onClick={() => dialog.close()}>
+          {language.t("common.cancel")}
+        </Button>
+        <Button variant="danger" disabled={dialog.closing} onClick={confirm}>
+          {props.action}
+        </Button>
+      </DialogFooter>
+    </Dialog>
   )
 }

@@ -1,7 +1,7 @@
 import { Button } from "@opencode/ui/button"
+import { TextInput } from "@opencode/ui/text-input"
 import { Dialog, DialogBody, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
 import { Loader } from "@opencode/ui/loader"
-import { useMutation, useQuery, useQueryClient } from "@tanstack/solid-query"
 import { createMemo, createSignal, Match, onCleanup, Show, Switch, untrack, type Accessor } from "solid-js"
 import { renderSVG } from "@opencode/util/qr"
 import { createKeyed, usePlugin, type DialogHandle, type Live, type IpcClient } from "@opencode/plugin/gui"
@@ -22,7 +22,7 @@ import {
   type PairingEffect,
   type PairingEvent,
 } from "./machine"
-import { remoteAddress } from "./remote"
+import { parseAddress, remoteAddress } from "./remote"
 
 type Client = IpcClient<typeof Pairing.spec>
 
@@ -45,15 +45,21 @@ export type PairingServer = {
   }
 }
 
+/** Where the address the user chose for pairing is kept between pairings. */
+export type PairingAddressStore = {
+  readonly value: string | undefined
+  set(address: string | undefined): void
+}
+
 export default function PairingPage(props: {
   server: Accessor<PairingServer | undefined>
   pairing: Accessor<Live<Client>>
+  address: PairingAddressStore
 }) {
   const ctx = usePlugin<typeof definition>()
   const ui = ctx.ui
   // The plugin's dialogs close with it, so disabling pairing also stops the dialog's code polling.
   const dialogs = ctx.dialogs
-  const queryClient = useQueryClient()
 
   // Remote access and the display setting need pairing's main side; codes come from the server, so they never wait.
   const main = () => {
@@ -62,7 +68,7 @@ export default function PairingPage(props: {
     return live.status === "active" ? live : undefined
   }
 
-  const [pairingState, setPairingState] = createSignal(createPairingState())
+  const [pairingState, setPairingState] = createSignal(createPairingState(untrack(() => props.address.value)))
   const pageView = createMemo(() => viewPairingPage(pairingState()))
   // Each attempt's request and its timeout or retry delay.
   const requests = new Map<number, { controller: AbortController; timer: ReturnType<typeof setTimeout> }>()
@@ -85,6 +91,31 @@ export default function PairingPage(props: {
     return AbortSignal.any([ctx.signal, controller.signal])
   }
 
+  // Reads or changes the display sleep setting through the generation that asked for it. `screenActive` has no input,
+  // so its options are its only argument. The attempt's signal ends either call at its timeout, or when the page or
+  // that generation goes away.
+  const runScreen = (effect: Extract<PairingEffect, { type: "read-screen" | "set-screen" }>) => {
+    const attempt = effect.attempt
+
+    const fail = () =>
+      dispatch({ type: effect.type === "read-screen" ? "screen.read.failed" : "screen.change.failed", attempt })
+
+    const live = main()
+
+    if (live?.generation !== effect.generation) return fail()
+
+    const signal = start(attempt, effect.timeoutMs, fail)
+
+    if (effect.type === "read-screen")
+      return void live.value
+        .screenActive({ signal })
+        .then((enabled) => dispatch({ type: "screen.read.succeeded", attempt, enabled }), fail)
+
+    void live.value
+      .setScreenActive(effect.enabled, { signal })
+      .then(() => dispatch({ type: "screen.change.succeeded", attempt }), fail)
+  }
+
   const run = (effect: PairingEffect) => {
     if (effect.type === "abort") {
       const request = requests.get(effect.attempt)
@@ -97,12 +128,18 @@ export default function PairingPage(props: {
     }
 
     if (effect.type === "open-dialog") {
-      opened.dialog = dialogs.open(() => <DialogPairing dialog={() => pairingState().dialog} onEvent={dispatch} />)
+      opened.dialog = dialogs.open(() => (
+        <DialogPairing dialog={() => pairingState().dialog} address={() => pairingState().address} onEvent={dispatch} />
+      ))
 
       return
     }
 
+    if (effect.type === "store-address") return props.address.set(effect.address)
+
     if (effect.type === "close-dialog") return opened.dialog?.close()
+
+    if (effect.type === "read-screen" || effect.type === "set-screen") return runScreen(effect)
 
     if (effect.type === "read-remote" || effect.type === "set-remote") {
       const attempt = effect.attempt
@@ -188,30 +225,6 @@ export default function PairingPage(props: {
   )
   onCleanup(() => dispatch({ type: "disposed" }))
 
-  const screenActive = useQuery(() => ({
-    queryKey: [ctx.id, "screen-active", main()?.generation],
-    queryFn: (input) => {
-      const live = main()
-
-      if (!live) throw new Error("Pairing's main side is not active")
-
-      return live.value.screenActive({ signal: input.signal })
-    },
-    enabled: !!main(),
-    gcTime: 0,
-  }))
-
-  const screenActivity = useMutation(() => ({
-    mutationFn: (enabled: boolean) => {
-      const live = main()
-
-      if (!live) throw new Error("Pairing's main side is not active")
-
-      return live.value.setScreenActive(enabled)
-    },
-    onSuccess: (_, enabled) => queryClient.setQueryData([ctx.id, "screen-active", main()?.generation], enabled),
-  }))
-
   return (
     <ui.SettingsLayout title={ctx.t("title")} description={ctx.t("description")}>
       <ui.SettingsSection
@@ -222,10 +235,15 @@ export default function PairingPage(props: {
                 {ctx.t("remote.error")}
               </p>
             </Show>
-            <Show when={pageView().mainActive && (screenActive.error || screenActivity.error)}>
-              <p class="text-text-danger-base" role="alert">
-                {ctx.t("screenActive.error")}
-              </p>
+            <Show when={pageView().screenError}>
+              <div class="flex flex-wrap items-center gap-2">
+                <p class="text-text-danger-base" role="alert">
+                  {ctx.t("screenActive.error")}
+                </p>
+                <ui.Button size="small" variant="ghost" onClick={() => dispatch({ type: "screen.retry" })}>
+                  {ctx.t("retry")}
+                </ui.Button>
+              </div>
             </Show>
             <Show when={pageView().unavailable}>
               <p class="text-text-danger-base" role="alert">
@@ -262,9 +280,9 @@ export default function PairingPage(props: {
             <ui.Switch
               label={ctx.t("screenActive.title")}
               hideLabel
-              checked={screenActive.isSuccess && screenActive.data}
-              disabled={screenActive.isPending || !!screenActive.error || screenActivity.isPending}
-              onChange={(enabled) => screenActivity.mutate(enabled)}
+              checked={pageView().screenChecked}
+              disabled={pageView().screenDisabled}
+              onChange={(enabled) => dispatch({ type: "screen.toggled", enabled })}
             />
           </ui.SettingsRow>
         </Show>
@@ -275,7 +293,11 @@ export default function PairingPage(props: {
 
 function DialogPairing(props: {
   dialog: Accessor<DialogState>
-  onEvent: (event: Extract<PairingEvent, { type: "code.refresh" | "retry" | "tick" | "dialog.closed" }>) => void
+  /** The address the user chose, which the editor starts from; undefined while pairing goes through remote access. */
+  address: Accessor<string | undefined>
+  onEvent: (
+    event: Extract<PairingEvent, { type: "code.refresh" | "retry" | "tick" | "dialog.closed" | "address.saved" }>,
+  ) => void
 }) {
   const ctx = usePlugin()
   const system = ctx.system
@@ -346,6 +368,80 @@ function DialogPairing(props: {
     </Button>
   )
 
+  // The address editor: its text, and whether the last save was refused. It only reads and hands over an address;
+  // the page's machine owns what pairs through it.
+  const [editing, setEditing] = createSignal(false)
+  const [draft, setDraft] = createSignal("")
+  const [invalid, setInvalid] = createSignal(false)
+
+  // Another phase of the dialog, such as Try again setting up remote access, leaves the editor.
+  createKeyed(
+    () => view().kind,
+    () => setEditing(false),
+  )
+
+  const edit = () => {
+    setDraft(props.address() ?? "")
+    setInvalid(false)
+    setEditing(true)
+  }
+
+  const save = () => {
+    const parsed = parseAddress(draft())
+
+    if (!parsed) return setInvalid(true)
+
+    setEditing(false)
+    dispatchCopy({ type: "reset" })
+    props.onEvent({ type: "address.saved", address: parsed.address })
+  }
+
+  const editor = () => (
+    <div class="flex flex-col gap-2">
+      <TextInput
+        type="url"
+        appearance="large"
+        class="!w-full self-stretch"
+        dir="ltr"
+        spellcheck={false}
+        autocapitalize="off"
+        autocomplete="off"
+        autofocus
+        aria-label={ctx.t("address.label")}
+        aria-describedby={invalid() ? "pairing-address-error" : undefined}
+        placeholder={ctx.t("address.placeholder")}
+        value={draft()}
+        invalid={invalid()}
+        onInput={(event) => {
+          setDraft(event.currentTarget.value)
+          setInvalid(false)
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || event.isComposing) return
+          event.preventDefault()
+          save()
+        }}
+      />
+      <Show when={invalid()}>
+        <p
+          id="pairing-address-error"
+          class="text-12-regular leading-[var(--line-height-compact)] text-text-danger-base"
+          role="alert"
+        >
+          {ctx.t("address.invalid")}
+        </p>
+      </Show>
+      <div class="ms-auto flex items-center gap-2">
+        <Button variant="ghost" onClick={() => setEditing(false)}>
+          {ctx.t("common.cancel")}
+        </Button>
+        <Button variant="neutral" onClick={save}>
+          {ctx.t("address.save")}
+        </Button>
+      </div>
+    </div>
+  )
+
   const ready = createMemo(() => {
     const current = view()
 
@@ -367,7 +463,9 @@ function DialogPairing(props: {
 
     if (!value) return
 
-    return renderSVG(value, { border: 4, blackColor: "currentColor", whiteColor: "transparent" })
+    // Scanners expect dark modules on a light quiet zone, so the code keeps black on white in every theme. Following
+    // the theme drew light modules on a dark background, which the Android app's scanner can't read.
+    return renderSVG(value, { border: 4 })
   })
 
   // The QR code's frame, which also holds the setup progress and its failure, so the dialog keeps its size.
@@ -375,7 +473,7 @@ function DialogPairing(props: {
   const frame = "mx-auto aspect-square w-full max-w-[calc(100dvh-360px)] shrink-0 rounded-[6px]"
 
   return (
-    <Dialog fit containerClass="max-w-[min(400px,calc(100vw-32px))]">
+    <Dialog fit>
       <DialogHeader>
         <DialogTitleGroup title={ctx.t("pair.title")} description={ctx.t("dialog.description")} />
       </DialogHeader>
@@ -385,32 +483,37 @@ function DialogPairing(props: {
             {(current) => (
               <>
                 <div
-                  class={`${frame} bg-v2-background-bg-base p-6 text-v2-text-text-base [&>svg]:size-full`}
+                  class={`${frame} bg-v2-background-bg-base p-6 [&>svg]:size-full`}
                   role="img"
                   aria-label={ctx.t("qr")}
                   innerHTML={qr()}
                 />
-                <div class="flex flex-wrap items-center gap-2">
-                  <span
-                    class="me-auto text-12-regular leading-[var(--line-height-compact)] tabular-nums text-v2-text-text-muted"
-                    role="timer"
-                    aria-live="off"
-                  >
-                    {ctx.t("expires", { time: countdown(remainingSeconds(props.dialog(), now())) })}
-                  </span>
-                  {/* The actions wrap together, so a narrow dialog keeps them in one row, right-aligned under the countdown. */}
-                  <div class="ms-auto flex items-center gap-2">
-                    {refresh(() => current().refreshing)}
-                    <Button
-                      variant="neutral"
-                      icon={copyView().icon}
-                      disabled={copyView().disabled}
-                      onClick={() => dispatchCopy({ type: "copy.requested", url: current().url })}
+                <Show when={!editing()} fallback={editor()}>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span
+                      class="me-auto text-12-regular leading-[var(--line-height-compact)] tabular-nums text-v2-text-text-muted"
+                      role="timer"
+                      aria-live="off"
                     >
-                      {ctx.t(copyView().label)}
-                    </Button>
+                      {ctx.t("expires", { time: countdown(remainingSeconds(props.dialog(), now())) })}
+                    </span>
+                    {/* The actions wrap together, so a narrow dialog keeps them in one row, right-aligned under the countdown. */}
+                    <div class="ms-auto flex items-center gap-2">
+                      <Button variant="ghost" onClick={edit}>
+                        {ctx.t("edit")}
+                      </Button>
+                      {refresh(() => current().refreshing)}
+                      <Button
+                        variant="neutral"
+                        icon={copyView().icon}
+                        disabled={copyView().disabled}
+                        onClick={() => dispatchCopy({ type: "copy.requested", url: current().url })}
+                      >
+                        {ctx.t(copyView().label)}
+                      </Button>
+                    </div>
                   </div>
-                </div>
+                </Show>
               </>
             )}
           </Match>
@@ -439,10 +542,17 @@ function DialogPairing(props: {
               <p class="text-text-danger-base" role="alert">
                 {ctx.t("setup.error")}
               </p>
-              <Button variant="neutral" onClick={() => props.onEvent({ type: "retry" })}>
-                {ctx.t("retry")}
-              </Button>
+              {/* Remote access failed, so an address that already reaches this computer is the other way to pair. */}
+              <div class="flex flex-wrap items-center justify-center gap-2">
+                <Button variant="ghost" disabled={editing()} onClick={edit}>
+                  {ctx.t("address.use")}
+                </Button>
+                <Button variant="neutral" onClick={() => props.onEvent({ type: "retry" })}>
+                  {ctx.t("retry")}
+                </Button>
+              </div>
             </div>
+            <Show when={editing()}>{editor()}</Show>
           </Match>
           {/* A failed code fetch hides the link, so the way to try again stays next to the error. */}
           <Match when={view().kind === "code-error"}>

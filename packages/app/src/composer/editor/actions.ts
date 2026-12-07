@@ -2,13 +2,14 @@ import { batch, untrack, type Accessor } from "solid-js"
 import type { SetStoreFunction, Store } from "solid-js/store"
 import type {
   ComposerAgentPart,
+  ComposerAttachmentMentionPart,
   ComposerFilePart,
   ComposerSkillPart,
   ComposerSessionPart,
   ComposerPersistedState,
   ComposerPrompt,
 } from "../types"
-import { isAttachment, promptLength } from "../prompt-parts"
+import { isAttachment, mergeAdjacentText, promptLength, withOffsets } from "../prompt-parts"
 
 type ComposerStateStore = [
   Store<ComposerPersistedState> | Accessor<Store<ComposerPersistedState>>,
@@ -30,35 +31,27 @@ export function createComposerEditorActions(input: ComposerStateStoreInput) {
 
   const setStore = () => tuple()[1]
 
-  const clearRetry = () => {
-    if (untrack(() => store().retry) !== undefined) setStore()("retry", undefined)
-  }
-
   return {
     get state() {
       return store()
     },
     setPrompt(prompt: ComposerPrompt, cursor?: number) {
-      // Persisted setters encode on every call, even inside a reactive batch.
-      const update: Partial<ComposerPersistedState> = { prompt, retry: undefined }
-
-      if (cursor !== undefined) update.cursor = cursor
-      batch(() => setStore()(update))
+      // Persisted setters encode on every call, even inside a reactive batch, so prompt and cursor go in one write.
+      batch(() => setStore()(cursor === undefined ? { prompt } : { prompt, cursor }))
     },
     setCursor(cursor: number) {
       if (untrack(() => store().cursor) === cursor) return
       setStore()("cursor", cursor)
     },
     setMode(mode: "normal" | "shell") {
-      if (untrack(() => store().mode === mode && store().retry === undefined)) return
-      setStore()({ mode, retry: undefined })
+      if (untrack(() => (store().mode ?? "normal") === mode)) return
+      setStore()("mode", mode)
     },
     setText(content: string) {
       batch(() =>
         setStore()((state) => ({
           prompt: [{ type: "text", content, start: 0, end: content.length }, ...state.prompt.filter(isAttachment)],
           cursor: content.length,
-          retry: undefined,
         })),
       )
     },
@@ -68,7 +61,6 @@ export function createComposerEditorActions(input: ComposerStateStoreInput) {
         setStore()((state) => ({
           prompt: insertText(state.prompt, cursor, content),
           cursor: cursor + content.length,
-          retry: undefined,
         })),
       )
     },
@@ -78,14 +70,18 @@ export function createComposerEditorActions(input: ComposerStateStoreInput) {
       const prompt = removeTextBefore(store().prompt, cursor, content)
 
       if (!prompt) return
-      batch(() => setStore()({ prompt, cursor: cursor - content.length, retry: undefined }))
+      batch(() => setStore()({ prompt, cursor: cursor - content.length }))
     },
     removeContext(key: string) {
       setStore()("context", "items", (items) => items.filter((item) => item.key !== key))
-      clearRetry()
     },
     addMention(
-      mention: ComposerFilePart | ComposerAgentPart | ComposerSkillPart | ComposerSessionPart,
+      mention:
+        | ComposerFilePart
+        | ComposerAgentPart
+        | ComposerSkillPart
+        | ComposerSessionPart
+        | ComposerAttachmentMentionPart,
       range?: { start: number; end: number },
     ) {
       const prompt = withOffsets(store().prompt)
@@ -101,11 +97,23 @@ export function createComposerEditorActions(input: ComposerStateStoreInput) {
       const start = range?.start ?? (part && index >= 0 ? part.start + index : end)
       setStore()("prompt", insertMention(prompt, start, end, mention))
       setStore()("cursor", start + mention.content.length + 1)
-      clearRetry()
     },
     removeAttachment(id: string) {
-      setStore()("prompt", (parts) => parts.filter((part) => !isAttachment(part) || part.id !== id))
-      clearRetry()
+      setStore()("prompt", (parts) => {
+        const remaining = parts.filter((part) => !isAttachment(part) || part.id !== id)
+
+        if (!remaining.some((part) => part.type === "attachment" && part.attachmentID === id)) return remaining
+
+        return withOffsets(
+          mergeAdjacentText(
+            remaining.map((part) =>
+              part.type === "attachment" && part.attachmentID === id
+                ? { type: "text" as const, content: part.content, start: 0, end: 0 }
+                : part,
+            ),
+          ),
+        )
+      })
     },
   }
 }
@@ -155,7 +163,12 @@ function insertMention(
   prompt: ComposerPrompt,
   start: number,
   end: number,
-  mention: ComposerFilePart | ComposerAgentPart | ComposerSkillPart | ComposerSessionPart,
+  mention:
+    | ComposerFilePart
+    | ComposerAgentPart
+    | ComposerSkillPart
+    | ComposerSessionPart
+    | ComposerAttachmentMentionPart,
 ): ComposerPrompt {
   let position = 0
   let inserted = false
@@ -188,16 +201,4 @@ function insertMention(
   if (!inserted && start === end) parts.push(mention, { type: "text", content: " ", start: 0, end: 0 })
 
   return withOffsets(parts)
-}
-
-function withOffsets(prompt: ComposerPrompt): ComposerPrompt {
-  let offset = 0
-
-  return prompt.map((part) => {
-    if (isAttachment(part)) return part
-    const next = { ...part, start: offset, end: offset + part.content.length }
-    offset = next.end
-
-    return next
-  })
 }

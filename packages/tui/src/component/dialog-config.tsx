@@ -1,10 +1,14 @@
+import { HopConfig } from "@opencode/hop/config"
 import { createMemo, createSignal } from "solid-js"
 import { useConfig, useNewDesigns } from "../config"
+import { useRichMedia } from "../config/flag"
 import { useThemes } from "../context/theme"
 import { useDialog, type DialogContext } from "../ui/dialog"
 import { DialogSelect, DialogSelectChoice } from "../ui/dialog-select"
 import { useToast } from "../ui/toast"
 import { DialogThemeList } from "./dialog-theme-list"
+import { BUILTIN_IDS } from "../feature-plugins/pet/pet-builtins"
+import { COLORS } from "../feature-plugins/pet/pet-model"
 
 type Setting = {
   title: string
@@ -13,7 +17,13 @@ type Setting = {
   /** Shown below the list while the setting is selected, under the "new-designs" experiment. */
   description: string
   default: unknown
-  values?: readonly unknown[]
+  /** The default under the `rich_media` flag, when it differs. */
+  richMediaDefault?: unknown
+  values?: readonly unknown[] | (() => readonly unknown[])
+  /** When set, the current value comes from here instead of the config file. */
+  read?: () => unknown
+  /** When set, changing the value goes through here instead of the config file. */
+  write?: (value: unknown) => void | Promise<void>
   labels?: readonly string[]
   step?: number
   min?: number
@@ -117,7 +127,7 @@ export const settings: Setting[] = [
     category: "Session",
     path: ["session", "verbosity"],
     description: "How much tool activity is shown in the chat",
-    default: "medium",
+    default: "low",
     values: ["low", "medium", "high"],
     keywords: ["detail", "activity", "summary", "transcript"],
   },
@@ -127,6 +137,7 @@ export const settings: Setting[] = [
     path: ["session", "image_preview"],
     description: "Whether images are shown in the chat",
     default: false,
+    richMediaDefault: true,
     values: [false, true],
     labels: ["off", "on"],
     keywords: ["attachments", "images", "tool output"],
@@ -292,9 +303,20 @@ export const settings: Setting[] = [
     path: ["prompt", "image_preview"],
     description: "Whether attached images are previewed in the prompt",
     default: false,
+    richMediaDefault: true,
     values: [false, true],
     labels: ["off", "on"],
     keywords: ["attachments", "clipboard", "images", "prompt"],
+  },
+  {
+    title: "Shortcut hints",
+    category: "Input",
+    path: ["prompt", "hints"],
+    description: "Whether agent and command shortcuts are shown under the prompt",
+    default: true,
+    values: [false, true],
+    labels: ["off", "on"],
+    keywords: ["footer hints", "keybind hints", "tab agents", "ctrl+p commands", "prompt"],
   },
   {
     title: "Leader timeout",
@@ -370,6 +392,100 @@ export const settings: Setting[] = [
     keywords: ["selection", "clipboard"],
   },
   {
+    title: "Pet",
+    category: "Pet",
+    path: ["pet", "enabled"],
+    description: "Show the companion in the sidebar and on home",
+    default: false,
+    values: [false, true],
+    labels: ["off", "on"],
+    keywords: ["companion", "mascot", "pet"],
+  },
+  {
+    title: "Pet character",
+    category: "Pet",
+    path: ["pet", "active"],
+    description: "Which built-in companion to show",
+    default: "cat",
+    values: BUILTIN_IDS,
+    keywords: ["pet", "companion", "character", "mascot"],
+  },
+  {
+    title: "Pet color",
+    category: "Pet",
+    path: ["pet", "color"],
+    description: "Tint the companion body color",
+    default: "default",
+    values: ["default", ...Object.keys(COLORS)],
+    keywords: ["pet", "color", "tint", "hue"],
+  },
+  {
+    title: "Pet animations",
+    category: "Pet",
+    path: ["pet", "animations"],
+    description: "Animate the companion; off shows a single frame",
+    default: true,
+    values: [false, true],
+    labels: ["off", "on"],
+    keywords: ["pet", "animation", "motion"],
+  },
+  {
+    title: "Reply style",
+    category: "Hop",
+    path: ["hop", "reply", "style"],
+    description: "System prompt style applied to replies; off turns it off",
+    default: "off",
+    values: () => ["off", ...HopConfig.StyleName.literals],
+    read: () => HopConfig.read().style?.reply?.name ?? "off",
+    write: (value) => save("reply", value),
+    keywords: ["reply", "style", "caveman", "ponytail", "hop"],
+  },
+  {
+    title: "Reply level",
+    category: "Hop",
+    path: ["hop", "reply", "level"],
+    description: "Strength of the reply style; applies only when the style is on",
+    default: "full",
+    values: HopConfig.Level.literals,
+    read: () => HopConfig.read().style?.reply?.level ?? "full",
+    write: (value) => level("reply", value),
+    keywords: ["reply", "level", "lite", "ultra", "hop"],
+  },
+  {
+    title: "Code style",
+    category: "Hop",
+    path: ["hop", "code", "style"],
+    description: "System prompt style applied to code work; off turns it off",
+    default: "off",
+    values: () => ["off", ...HopConfig.StyleName.literals],
+    read: () => HopConfig.read().style?.code?.name ?? "off",
+    write: (value) => save("code", value),
+    keywords: ["code", "style", "caveman", "ponytail", "hop"],
+  },
+  {
+    title: "Code level",
+    category: "Hop",
+    path: ["hop", "code", "level"],
+    description: "Strength of the code style; applies only when the style is on",
+    default: "full",
+    values: HopConfig.Level.literals,
+    read: () => HopConfig.read().style?.code?.level ?? "full",
+    write: (value) => level("code", value),
+    keywords: ["code", "level", "lite", "ultra", "hop"],
+  },
+  {
+    title: "Combo",
+    category: "Hop",
+    path: ["hop", "combo"],
+    description: "Model rotation combo applied to prompts",
+    default: "none",
+    values: () => ["none", ...Object.keys(HopConfig.read().combo?.combos ?? {})],
+    read: () => HopConfig.read().combo?.active ?? "none",
+    write: (value) =>
+      HopConfig.write(HopConfig.set(HopConfig.read(), value === "none" ? "combo:none" : `combo:${value}`)),
+    keywords: ["combo", "model rotation", "hop"],
+  },
+  {
     title: "Developer tools",
     category: "Debug",
     path: ["debug", "devtools"],
@@ -388,6 +504,7 @@ export function settingID(setting: Setting) {
 export function DialogConfig(props: { current?: string }) {
   const config = useConfig()
   const newDesigns = useNewDesigns()
+  const richMedia = useRichMedia()
   const dialog = useDialog()
   const toast = useToast()
   const themes = useThemes()
@@ -397,27 +514,35 @@ export function DialogConfig(props: { current?: string }) {
   )
   const [selected, setSelected] = createSignal(current)
   const [saving, setSaving] = createSignal(false)
+  // Read-backed settings come from outside the config file, so a write has to force the list to recompute.
+  const [revision, setRevision] = createSignal(0)
 
   const value = (setting: Setting) => {
+    if (setting.read) return setting.read()
     const current = setting.path.reduce<unknown>((result, key) => {
       if (!result || typeof result !== "object") return undefined
       return (result as Record<string, unknown>)[key]
     }, config.data)
-    if (setting.path.join(".") === "theme.name") return current ?? themes.selected
-    return current ?? setting.default
+    // The theme context resolves aliases and missing themes, so it names what is actually shown.
+    if (setting.path.join(".") === "theme.name") return themes.selected
+    return current ?? (richMedia() && "richMediaDefault" in setting ? setting.richMediaDefault : setting.default)
   }
-  const values = (setting: Setting) =>
-    setting.path.join(".") === "theme.name"
-      ? Object.keys(themes.all()).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }))
-      : setting.values
+  const values = (setting: Setting) => {
+    if (setting.path.join(".") === "theme.name")
+      return Object.keys(themes.all()).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }))
+    if (typeof setting.values === "function") return setting.values()
+    return setting.values
+  }
   const display = (setting: Setting) => {
     const current = value(setting)
     if (setting.format) return setting.format(current)
-    const index = setting.values?.indexOf(current)
+    const choices = values(setting)
+    const index = choices?.indexOf(current)
     return index === undefined || index < 0 ? String(current) : (setting.labels?.[index] ?? String(current))
   }
-  const options = createMemo(() =>
-    settings.map((setting, index) => ({
+  const options = createMemo(() => {
+    revision()
+    return settings.map((setting, index) => ({
       title: setting.title,
       category: setting.category,
       searchText: setting.keywords?.join(" "),
@@ -429,8 +554,8 @@ export function DialogConfig(props: { current?: string }) {
       footerOverhang: newDesigns() ? 2 : undefined,
       detail: newDesigns() ? setting.description : undefined,
       value: index,
-    })),
-  )
+    }))
+  })
 
   async function change(direction: number, index = selected()) {
     if (saving()) return
@@ -442,16 +567,22 @@ export function DialogConfig(props: { current?: string }) {
       : Math.min(setting.max!, Math.max(setting.min!, Number(current) + direction * setting.step!))
     if (next === current) return
     setSaving(true)
-    await config
-      .update((draft) => {
-        const parent = setting.path.slice(0, -1).reduce<Record<string, unknown>>((result, key) => {
-          if (!result[key] || typeof result[key] !== "object") result[key] = {}
-          return result[key] as Record<string, unknown>
-        }, draft)
-        parent[setting.path.at(-1)!] = next
-      })
+    await Promise.resolve(
+      setting.write
+        ? setting.write(next)
+        : config.update((draft) => {
+            const parent = setting.path.slice(0, -1).reduce<Record<string, unknown>>((result, key) => {
+              if (!result[key] || typeof result[key] !== "object") result[key] = {}
+              return result[key] as Record<string, unknown>
+            }, draft)
+            parent[setting.path.at(-1)!] = next
+          }),
+    )
       .catch(toast.error)
-      .finally(() => setSaving(false))
+      .finally(() => {
+        setSaving(false)
+        setRevision((value) => value + 1)
+      })
   }
 
   return (
@@ -489,4 +620,17 @@ export function DialogConfig(props: { current?: string }) {
       ]}
     />
   )
+}
+
+function save(target: "reply" | "code", value: unknown) {
+  const current = HopConfig.read()
+  const next = value === "off" ? `${target}:off` : `${target}:${value}:${current.style?.[target]?.level ?? "full"}`
+  HopConfig.write(HopConfig.set(current, next))
+}
+
+function level(target: "reply" | "code", value: unknown) {
+  const current = HopConfig.read()
+  const style = current.style?.[target]
+  if (style === undefined) return
+  HopConfig.write(HopConfig.set(current, `${target}:${style.name}:${value}`))
 }

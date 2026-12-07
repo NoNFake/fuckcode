@@ -42,6 +42,56 @@ test("restores a terminal from the server's snapshot after a reload", async ({ p
   ])
 })
 
+test("draws terminal characters whose font files arrive after the first paint", async ({ page }) => {
+  // The Nerd Fonts icons and the characters outside Latin and Cyrillic are font files of their own, which load when
+  // a terminal first draws one of their characters.
+  const icons = await holdRoute(page, /OpenMono-icons[^/]*\.woff2/)
+  const rest = await holdRoute(page, /OpenMono-Regular-rest[^/]*\.woff2/)
+
+  // A folder icon and a Greek letter (λ, in the "rest" file) on the first row, with the cursor, whose row the terminal
+  // redraws by itself, on the last one.
+  const { persistentPty } = await openSession(page, {
+    name: "Terminals",
+    persistentPty: {
+      initial: [{ id: "pty_icons", sessionID: SESSION, title: "Build", output: "ls \uf07b \u03bb\x1b[999;1H" }],
+    },
+  })
+
+  await openSide(page)
+  await showTerminal(page, "Build", "pty_icons")
+  await Promise.all([icons.arrived, rest.arrived])
+
+  // What the first cells of a row show: undefined while they are blank, else a checksum of their pixels.
+  const row = (index: number) =>
+    terminalScreen(page, "pty_icons")
+      .locator("canvas")
+      .evaluate(
+        (canvas: HTMLCanvasElement, input) => {
+          const height = Math.round(canvas.height / input.rows)
+          const pixels = canvas.getContext("2d")!.getImageData(0, input.index * height, 80, height).data
+
+          if (pixels.every((value, index) => value === pixels[index % 4])) return
+
+          return pixels.reduce((sum, value) => (sum * 31 + value) >>> 0, 0)
+        },
+        { index, rows: persistentPty.terminals[0]!.size.rows },
+      )
+
+  await expect.poll(() => row(0)).toBeDefined()
+  const fallback = await row(0)
+  icons.release()
+  rest.release()
+  await page.evaluate(() => document.fonts.ready.then(() => undefined))
+
+  // The same text on the third row, first drawn with the files loaded, is what the first row must now show.
+  persistentPty.output("pty_icons", "\x1b[3;1Hls \uf07b \u03bb\x1b[999;1H")
+  await expect.poll(() => row(2)).toBeDefined()
+  const loaded = await row(2)
+  expect(loaded).not.toBe(fallback)
+
+  await expect.poll(() => row(0)).toBe(loaded)
+})
+
 test("after a reload, the close shortcut closes the restored terminal", async ({ page }) => {
   // Elsewhere Ctrl+W reaches the shell, so the terminal hands only macOS's Cmd+W to the app.
   await page.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "MacIntel" }))
@@ -58,6 +108,8 @@ test("after a reload, the close shortcut closes the restored terminal", async ({
 
   await openSide(page)
   await showTerminal(page, "Shell", "pty_shell")
+  // Focus comes before the connection; a reload during its connect-token request would leave nothing connected.
+  await expect.poll(() => persistentPty.sockets.map((socket) => socket.id)).toEqual(["pty_shell"])
 
   // The restored tab is selected before the server lists the session's terminals.
   const list = await holdRoute(page, /\/api\/experimental\/session\/ses_terminals\/terminal(\?|$)/, { method: "GET" })
@@ -81,12 +133,13 @@ test("a terminal another client creates joins the strip without taking it over",
   const { persistentPty } = await openSession(page, { name: "Terminals", persistentPty: {} })
 
   await openSide(page)
-  await expect(side(page).getByRole("tab", { name: "New tab", exact: true })).toHaveAttribute("aria-selected", "true")
+  await side(page).getByRole("button", { name: /^Open file/ }).click()
+  await expect(side(page).getByRole("tab", { name: "Open file", exact: true })).toHaveAttribute("aria-selected", "true")
   persistentPty.add({ id: "pty_remote", sessionID: SESSION, title: "Remote shell", output: "from-elsewhere\r\n" })
 
   const tab = side(page).getByRole("tab", { name: "Remote shell", exact: true })
   await expect(tab).toHaveAttribute("aria-selected", "false")
-  await expect(side(page).getByRole("tab", { name: "New tab", exact: true })).toHaveAttribute("aria-selected", "true")
+  await expect(side(page).getByRole("tab", { name: "Open file", exact: true })).toHaveAttribute("aria-selected", "true")
   expect(persistentPty.sockets).toHaveLength(0)
 
   await tab.click()
@@ -189,6 +242,29 @@ test("a click into the composer while a new terminal is created keeps the focus 
   await expect(editor).toBeFocused()
 })
 
+// Both presses used to send a create, so two tabs both titled "Terminal 1" opened.
+test("pressing New terminal again while one is created creates one terminal", async ({ page }) => {
+  const { persistentPty, editor } = await openSession(page, { name: "Terminals", persistentPty: {} })
+
+  const create = await holdRoute(page, /\/api\/experimental\/session\/ses_terminals\/terminal(\?|$)/, {
+    method: "POST",
+  })
+
+  await editor.click()
+  await page.keyboard.press("Control+Alt+T")
+  await create.arrived
+  await page.keyboard.press("Control+Alt+T")
+  create.release()
+
+  await expect(side(page).getByRole("tab", { name: "Terminal 1", exact: true })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  )
+  await expect(terminalScreen(page, persistentPty.created[0]!.id).locator("textarea")).toBeFocused()
+  expect(create.requests).toHaveLength(1)
+  expect(persistentPty.created.map((info) => info.title)).toEqual(["Terminal 1"])
+})
+
 test("another client's control ends at a click, which resizes the terminal to the pane", async ({ page }) => {
   const { persistentPty } = await openSession(page, {
     name: "Terminals",
@@ -288,6 +364,37 @@ test("a terminal list that fails says why, and Try again lists the terminals", a
   await expect(side(page).getByText("Couldn't load terminals", { exact: true })).toHaveCount(0)
 })
 
+// A list the server accepted and never answered used to leave "Loading terminal." on screen with no way to retry.
+test("a terminal list the server never answers says so, and Try again lists the terminals", async ({ page }) => {
+  await openSession(page, {
+    name: "Terminals",
+    persistentPty: { initial: [{ id: "pty_build", sessionID: SESSION, title: "Build", output: "still-here\r\n" }] },
+  })
+
+  await openSide(page)
+  await side(page).getByRole("tab", { name: "Build", exact: true }).click()
+  const screen = terminalScreen(page, "pty_build")
+  await expect.poll(() => terminalText(page, screen)).toBe("still-here")
+
+  const list = await holdRoute(page, /\/api\/experimental\/session\/ses_terminals\/terminal(\?|$)/, { method: "GET" })
+  await page.clock.install()
+  await page.reload()
+  await list.arrived
+  await expect(side(page).getByText("Loading terminal…", { exact: true })).toBeVisible()
+  // The request budget, `TERMINAL_REQUEST_TIMEOUT_MS`.
+  await page.clock.fastForward(15_000)
+
+  const failure = side(page).getByRole("alert")
+  await expect(failure.getByText("Couldn't load terminals", { exact: true })).toBeVisible()
+  await expect(failure.getByText("The server took too long to answer", { exact: true })).toBeVisible()
+
+  list.release()
+  await failure.getByRole("button", { name: "Try again", exact: true }).click()
+
+  await expect(side(page).getByRole("tab", { name: "Build", exact: true })).toHaveAttribute("aria-selected", "true")
+  await expect.poll(() => terminalText(page, screen)).toBe("still-here")
+})
+
 test("after a server restart, showing the terminal again restores it from a new snapshot", async ({ page }) => {
   const output = "before-restart\r\n"
 
@@ -308,6 +415,7 @@ test("after a server restart, showing the terminal again restores it from a new 
 
   // Showing the tab again takes a new snapshot and reconnects.
   await side(page).getByRole("button", { name: "Add tab", exact: true }).click()
+  await page.getByRole("menuitem", { name: /^Open file/ }).click()
   await expect(side(page).getByRole("tab", { name: "Build", exact: true })).toHaveAttribute("aria-selected", "false")
   await side(page).getByRole("tab", { name: "Build", exact: true }).click()
   await expect.poll(() => terminalText(page, screen)).toBe("before-restart\nafter-restart")
@@ -353,14 +461,14 @@ test("a server without persistent terminals offers no terminal commands", async 
   const { editor } = await openSession(page, { name: "Terminals", persistentPty: { capability: false } })
 
   await openSide(page)
-  const launchers = side(page).getByRole("tabpanel", { name: "New tab", exact: true })
+  const launchers = side(page)
   await expect(launchers.getByRole("button", { name: /^Open file/ })).toBeVisible()
   await expect(launchers.getByRole("button", { name: /^Terminal/ })).toHaveCount(0)
 
   await editor.click()
   await page.keyboard.type("/")
-  await expect(page.getByRole("button", { name: /^\/open/ })).toBeVisible()
-  await expect(page.getByRole("button", { name: /^\/terminal/ })).toHaveCount(0)
+  await expect(page.getByRole("option", { name: /^\/open/ })).toBeVisible()
+  await expect(page.getByRole("option", { name: /^\/terminal/ })).toHaveCount(0)
 })
 
 test("selected terminal output quotes into the composer", async ({ page }) => {
@@ -373,11 +481,21 @@ test("selected terminal output quotes into the composer", async ({ page }) => {
   await side(page).getByRole("tab", { name: "Build", exact: true }).click()
   const screen = terminalScreen(page, "pty_quote")
   await expect.poll(() => terminalText(page, screen)).toBe("quote-me")
+  const toolbar = page.getByRole("toolbar", { name: "Quote selection", exact: true })
+  await expect(toolbar).toBeVisible()
 
-  await page
-    .getByRole("toolbar", { name: "Quote selection", exact: true })
-    .getByRole("button", { name: "Quote" })
-    .click()
+  // A right click opens a context menu without a pointerup; it neither closes the toolbar nor blocks later reads.
+  await page.locator("body").dispatchEvent("pointerdown", { button: 2 })
+  await page.locator("body").dispatchEvent("contextmenu")
+  await expect(toolbar).toBeVisible()
+
+  // A cancelled touch ends without a pointerup too; the selection it left in place gets its toolbar back.
+  await page.locator("body").dispatchEvent("pointerdown", { button: 0 })
+  await expect(toolbar).toHaveCount(0)
+  await page.locator("body").dispatchEvent("pointercancel")
+  await expect(toolbar).toBeVisible()
+
+  await toolbar.getByRole("button", { name: "Quote" }).click()
   await expect(page.locator('[data-component="composer"]').getByText("quote-me")).toBeVisible()
 })
 
@@ -510,33 +628,6 @@ test.describe("narrow screens", () => {
     expect(persistentPty.created.map((info) => info.title)).toEqual(["Terminal 1"])
     await expect(terminalScreen(page, persistentPty.created[0]!.id).locator("textarea")).toBeEditable()
     await expect.poll(() => persistentPty.sockets.map((socket) => socket.id)).toEqual([persistentPty.created[0]!.id])
-  })
-
-  test("double-clicking a terminal tab that is not selected yet starts renaming it", async ({ page }) => {
-    const { persistentPty } = await openSession(page, {
-      name: "Terminals",
-      persistentPty: {
-        initial: [
-          { id: "pty_first", sessionID: SESSION, title: "Build" },
-          { id: "pty_second", sessionID: SESSION, title: "Deploy" },
-        ],
-      },
-    })
-
-    await page.getByRole("tablist", { name: "Session view", exact: true }).getByRole("tab", { name: "More..." }).click()
-    await page
-      .getByRole("dialog", { name: "More options", exact: true })
-      .getByRole("button", { name: "Terminal" })
-      .click()
-
-    const panel = page.locator("#terminal-panel")
-    await expect.poll(() => persistentPty.sockets.map((socket) => socket.id)).toEqual(["pty_first"])
-    const field = panel.getByRole("textbox", { name: "Rename", exact: true })
-    await panel.getByText("Deploy", { exact: true }).dblclick()
-    await expect(field).toBeFocused()
-    // The terminal connects after it mounts and asks for focus.
-    await expect.poll(() => persistentPty.sockets.map((socket) => socket.id)).toEqual(["pty_first", "pty_second"])
-    await expect(field).toBeFocused()
   })
 
   test("Escape cancels a terminal rename and Enter renames once", async ({ page }) => {

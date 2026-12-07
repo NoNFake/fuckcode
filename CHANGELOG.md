@@ -23,6 +23,58 @@ Release notes in this repository are generated from git history, not hand-writte
 
 ## [Unreleased]
 
+## [2.0.6] - 2026-12-08
+
+### Added
+
+- The `hop` plugin: reply and code styles (Caveman and Ponytail, each with a level), model combos that rotate through their members prompt by prompt, and compression of shell tool output.
+- Settings → Hop in the `/settings` dialog controls the reply and code styles and the active combo; the same values live in `~/.config/fuckcode/hop.json`.
+
+### Changed
+
+- Synced with upstream OpenCode dev (2.4.5): session engine, model discovery, MCP events, embeddings, desktop and TUI updates, and release tooling.
+
+### Fixed
+
+- The TUI crashed on the home screen with `ReferenceError: context is not defined`.
+- Project configuration discovery reads `fuckcode.json`, `fuckcode.jsonc` and the `.fuckcode` directory again after the upstream sync.
+
+## [2.0.5] - 2026-12-02
+
+### Added
+
+- An animated companion in the session sidebar and on the home screen, with idle, thinking, typing, alert, sleep and coffee states. The default character is a cat rendered in ASCII art.
+- `ctrl+s` in the model dialog cycles the model list sort mode.
+- Pentest tools run inside an isolated nft network sandbox by default. Set `pentest.sandbox` to `false` to run them directly.
+- `pentest.proxy` routes pentest traffic through an HTTP/HTTPS proxy, for example `http://127.0.0.1:8080` for Burp Suite.
+- `/scope` manages pentest targets, sandbox and proxy settings, and `/findings` lists pentest findings and knowledge.
+
+### Changed
+
+- Synced with upstream OpenCode dev (2.4.3): session engine, model discovery, MCP events, embeddings, desktop and TUI updates, and release tooling.
+
+### Fixed
+
+- Update checks fall back to the GitHub release redirect when the API is rate limited, instead of failing.
+- Installation URLs point at the `fuck-dev` branch instead of the stale upstream paths.
+
+## [2.0.4] - 2026-11-11
+
+### Added
+
+- An animated companion in the session sidebar and on the home screen. It has idle, thinking, typing, alert, sleep and coffee states, and three built-in characters: Codex, Hoots and BSOD.
+- Settings → Pet controls the companion: on or off, character, body color and animations.
+- Custom companions through `pet.custom` in `~/.config/opencode/cli.json`, with a color palette and per-state frames.
+
+### Changed
+
+- Synced with upstream OpenCode dev (2.2.7): session engine, model discovery, MCP events, embeddings, desktop and TUI updates, and release tooling.
+- The companion is off by default. Enable it in Settings → Pet.
+
+### Fixed
+
+- `bun run sync` failed on a clean tree because `git diff-index` received `HEAD--` instead of `HEAD --`.
+
 ## [2.0.3] - 2026-11-05
 
 ### Added

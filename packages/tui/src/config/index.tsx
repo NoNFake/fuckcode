@@ -6,8 +6,10 @@ import { Schema } from "effect"
 import { createContext, createMemo, onCleanup, type JSX, useContext } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import { safeWatch } from "../util/watch"
+import { existsSync, lstatSync, realpathSync } from "node:fs"
 import path from "path"
 import { TuiKeybind } from "./keybind"
+import { DEFAULT_INTERVAL, PetOptions, type PetDefinition, type PetState } from "../feature-plugins/pet/pet-model"
 
 export interface Interface {
   readonly path?: string
@@ -147,6 +149,9 @@ export const Info = Schema.Struct({
       image_preview: Schema.optional(Schema.Boolean).annotate({
         description: "Show image attachment previews above the prompt input",
       }),
+      hints: Schema.optional(Schema.Boolean).annotate({
+        description: "Show the agent and command palette shortcut hints under the prompt input",
+      }),
     }),
   ).annotate({ description: "Prompt input behavior" }),
   session: Schema.optional(
@@ -172,7 +177,7 @@ export const Info = Schema.Struct({
         description: "Show user attachment and tool-result images in the session transcript",
       }),
       tps: Schema.optional(Schema.Boolean).annotate({
-        description: "Show average tokens per second",
+        description: "Show output tokens per second while the model streams",
       }),
       markdown: Schema.optional(Schema.Literals(["source", "rendered"])).annotate({
         description: "Show Markdown syntax markers or conceal them in rendered transcript content",
@@ -267,10 +272,19 @@ export const Info = Schema.Struct({
   background_mode: Schema.optional(Schema.String).annotate({
     description: "Background render mode/symbols: 'half', 'ascii', 'block', 'braille', 'sextant', etc.",
   }),
+  pet: Schema.optional(PetOptions).annotate({ description: "Footer companion settings" }),
 })
 export type Info = Schema.Schema.Type<typeof Info>
 
-export type Resolved = Omit<Info, "attention" | "cursor" | "keybinds" | "leader" | "mouse" | "session" | "tabs"> & {
+export type Resolved = Omit<Info, "attention" | "cursor" | "keybinds" | "leader" | "mouse" | "pet" | "session" | "tabs"> & {
+  pet: {
+    enabled: boolean
+    active: string
+    color: string
+    animations: boolean
+    interval: Record<PetState, number>
+    custom: Record<string, PetDefinition>
+  }
   attention: {
     notifications: boolean
     sound: boolean
@@ -304,6 +318,7 @@ export function resolve(
   options: { terminalSuspend: boolean; environment?: Readonly<Record<string, string | undefined>> },
 ): Resolved {
   const tabsMode = input.tabs?.mode ?? (input.tabs?.enabled === undefined ? "auto" : input.tabs.enabled ? "on" : "off")
+  const environment = options.environment ?? process.env
   const keybinds: TuiKeybind.KeybindOverrides = { ...input.keybinds }
   if (!options.terminalSuspend) {
     keybinds["terminal.suspend"] = "none"
@@ -333,6 +348,21 @@ export function resolve(
       style: input.cursor?.style ?? "block",
       blinking: input.cursor?.blinking ?? true,
     },
+    pet: {
+      enabled: input.pet?.enabled ?? false,
+      active: input.pet?.active ?? "cat",
+      color: input.pet?.color ?? "default",
+      animations: input.pet?.animations ?? true,
+      interval: {
+        idle: input.pet?.interval?.idle ?? DEFAULT_INTERVAL.idle,
+        think: input.pet?.interval?.think ?? DEFAULT_INTERVAL.think,
+        code: input.pet?.interval?.code ?? DEFAULT_INTERVAL.code,
+        alert: input.pet?.interval?.alert ?? DEFAULT_INTERVAL.alert,
+        sleep: input.pet?.interval?.sleep ?? DEFAULT_INTERVAL.sleep,
+        coffee: input.pet?.interval?.coffee ?? DEFAULT_INTERVAL.coffee,
+      },
+      custom: input.pet?.custom ?? {},
+    },
     session: {
       ...input.session,
       new_location: input.session?.new_location ?? "launch",
@@ -342,7 +372,9 @@ export function resolve(
     tabs: {
       ...input.tabs,
       mode: tabsMode,
-      enabled: tabsMode === "on" || (tabsMode === "auto" && (options.environment ?? process.env).HERDR_ENV !== "1"),
+      // herdr sets HERDR_ENV; Herdr.app (herdr-core) panes set HC_TERMINAL_ID instead.
+      enabled:
+        tabsMode === "on" || (tabsMode === "auto" && environment.HERDR_ENV !== "1" && !environment.HC_TERMINAL_ID),
       scope: input.tabs?.scope ?? "cwd",
       layout: input.tabs?.layout ?? "horizontal",
       indicators: input.tabs?.indicators ?? "status",
@@ -365,25 +397,43 @@ export function ConfigProvider(props: {
   const [config, setConfig] = createStore(props.config)
   const host = props.service
   const apply = (info: Info) => setConfig(reconcile(resolve(info, props.options ?? { terminalSuspend: true })))
-  const update = async (update: (draft: any) => void) => {
+  let pending: Promise<unknown> = Promise.resolve()
+  const update: Interface["update"] = async (update) => {
     if (!host) throw new Error("Config updates are not available")
-    const info = await host.update(update)
-    apply(info)
-    return info
+    const save = pending.then(async () => {
+      const info = await host.update(update)
+      apply(info)
+      return info
+    })
+    pending = save.catch(() => {})
+    return save
   }
-  let reload = Promise.resolve()
-  const watcher = host?.path
-    ? safeWatch(path.dirname(host.path), () => {
-        reload = reload
+  const watchers = host?.path
+    ? watchFile(host.path, () => {
+        pending = pending
           .then(() => host.get())
           .then(apply)
           .catch(() => {})
       })
-    : undefined
-  onCleanup(() => watcher?.close())
+    : []
+  onCleanup(() => watchers.forEach((watcher) => watcher?.close()))
   return (
     <ConfigContext.Provider value={{ data: config, path: host?.path, update }}>{props.children}</ConfigContext.Provider>
   )
+}
+
+// Editing a symlinked file's target changes nothing in the link's directory, so also watch the target's directory.
+function watchFile(file: string, reload: () => void) {
+  const watcher = safeWatch(path.dirname(file), reload)
+  if (!lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() || !existsSync(file)) return [watcher]
+  const target = realpathSync(file)
+  if (path.dirname(target) === realpathSync(path.dirname(file))) return [watcher]
+  return [
+    watcher,
+    safeWatch(path.dirname(target), (_event, filename) => {
+      if (filename === null || filename === path.basename(target)) reload()
+    }),
+  ]
 }
 
 export function useConfig() {
@@ -401,10 +451,16 @@ export function useCursorStyle() {
   return createMemo(() => ({ style: config.data.cursor.style, blinking: config.data.cursor.blinking }))
 }
 
-/** Reactive accessor for the temporary "new-designs" experiment. */
+/** Reactive accessor for the temporary "new-designs" experiment. On unless the config turns it off. */
 export function useNewDesigns() {
   const config = useConfig()
-  return () => config.data.experimental?.["new-designs"] === true
+  return () => config.data.experimental?.["new-designs"] !== false
+}
+
+/** Reactive accessor for the temporary "session-find" experiment. */
+export function useSessionFindExperiment() {
+  const config = useConfig()
+  return () => config.data.experimental?.["session-find"] === true
 }
 
 /** Reactive accessor for the temporary "client-mcp" experiment. */

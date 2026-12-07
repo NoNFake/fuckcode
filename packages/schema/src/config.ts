@@ -56,6 +56,10 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   timezone: Schema.String.pipe(optional).annotate({
     description: "IANA time zone for schedules, e.g. America/Los_Angeles. Defaults to the server's local zone",
   }),
+  automations: Schema.Boolean.pipe(optional).annotate({
+    description:
+      "Run prompts, shell commands or Code Mode actions on a timer, on a cron schedule, or on push events from connected MCP servers. Defaults to true; set false to disable.",
+  }),
   permissions: Permission.Ruleset.pipe(optional).annotate({
     description: "Ordered tool permission rules applied to agent tool use",
   }),
@@ -91,6 +95,9 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   }),
   pentest: Schema.Struct({
     enabled: Schema.Boolean.pipe(optional).annotate({ description: "Enable pentest sandbox mode" }),
+    sandbox: Schema.Boolean.pipe(optional).annotate({
+      description: "Run pentest_shell inside an isolated nft network sandbox (default: true)",
+    }),
     scope: Schema.Struct({
       domains: Schema.Array(Schema.String).pipe(optional).annotate({
         description: "Allowed domains for DNS whitelist",
@@ -105,6 +112,9 @@ export class Info extends Schema.Class<Info>("Config.Info")({
     }).pipe(optional).annotate({ description: "Target scope for network isolation" }),
     sandboxTimeout: Schema.Number.pipe(optional).annotate({ description: "Sandbox timeout in milliseconds" }),
     evidenceDir: Schema.String.pipe(optional).annotate({ description: "Directory for evidence storage" }),
+    proxy: Schema.String.pipe(optional).annotate({
+      description: "HTTP/HTTPS proxy URL for pentest tools (e.g. http://127.0.0.1:8080 for Burp Suite)",
+    }),
     oob: Schema.Struct({
       server: Schema.String.pipe(optional).annotate({
         description: "Comma-separated interactsh servers (default: public oast.pro and friends)",
@@ -163,7 +173,12 @@ export class Info extends Schema.Class<Info>("Config.Info")({
 }) {}
 
 export const Patch = Schema.Struct({
-  shell: Schema.NullOr(Schema.String),
+  shell: Schema.NullOr(Schema.String).pipe(optional),
+  agents: Schema.Struct({
+    title: Schema.Struct({
+      model: Schema.NullOr(ConfigModel.Short).pipe(optional),
+    }).pipe(optional),
+  }).pipe(optional),
 }).annotate({ identifier: "Config.Patch" })
 export interface Patch extends Schema.Schema.Type<typeof Patch> {}
 

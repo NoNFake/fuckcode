@@ -47,9 +47,9 @@ export function FavoriteMarker() {
 }
 
 export function modelPrice(model: ModelInfo) {
-  if (isFreeModel(model)) return "Free"
-  const cost = model.cost[0]
+  const cost = model.cost?.[0]
   if (!cost) return ""
+  if (isFreeModel(model)) return "Free"
   return `$${dollars(cost.input)}/$${dollars(cost.output)}`
 }
 
@@ -66,9 +66,9 @@ export function ModelDetail(props: {
   const price = () => (props.price === false ? "" : modelPrice(props.model))
   const facts = () =>
     [
-      props.model.capabilities.input.map(modality).join(", "),
-      tokens(props.model.limit.context),
-      ...(props.model.variants.length > 0 ? ["Reasoning"] : []),
+      (props.model.capabilities?.input ?? []).map(modality).join(", "),
+      props.model.limit?.context === undefined ? "" : tokens(props.model.limit.context),
+      ...((props.model.variants?.length ?? 0) > 0 ? ["Reasoning"] : []),
     ].filter(Boolean)
   const score = () => intelligenceScore(props.model)
   const scoreBadge = () => {
