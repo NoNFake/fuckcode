@@ -11,6 +11,7 @@ process.chdir(rootDir)
 const args = process.argv.slice(2)
 const all = args.includes("--all")
 const skipInstall = args.includes("--skip-install")
+const skipWebUi = args.includes("--skip-web-ui")
 
 const distDir = path.join(rootDir, "dist")
 const cliDir = path.join(rootDir, "packages", "cli")
@@ -22,6 +23,7 @@ await mkdir(staging, { recursive: true })
 const buildArgs = [`--outdir=${distDir}`]
 if (!all) buildArgs.push("--single")
 if (skipInstall) buildArgs.push("--skip-install")
+if (skipWebUi) buildArgs.push("--skip-web-ui")
 console.log(`=== build ${all ? "all platforms" : "current platform"} (version ${process.env.OPENCODE_VERSION ?? "auto"}) ===`)
 await $`bun run script/build.ts ${buildArgs}`.cwd(cliDir)
 
