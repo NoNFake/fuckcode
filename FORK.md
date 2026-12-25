@@ -15,7 +15,7 @@ additions and its own release pipeline. Product overview: `README`. Contribution
 | Security skill catalog | `.fuckcode/skills/` | Loaded on demand by task context. |
 | Fork red palette | `packages/tui/src/theme/assets/v2/opencode.json` | Brand accent is red. Keep it while upstream adds themes. |
 | Distinct service ports | `packages/cli/src/services/service-config.ts` | `0xf0c0` (releases) / `0xf0c1` (local) so FuckCode and upstream OpenCode can run side by side. |
-| Own installer / updater | `install`, `install.ps1`, `packages/cli/src/services/updater.ts` | Installer is fetched from the release tag, never `dev`, and both installers verify the published `sha256.txt`. |
+| Own installer / updater | `install`, `install.ps1`, `packages/cli/src/services/updater.ts` | Installer is fetched from a release tag (`v<version>`), never a branch (`dev` / `fuck-dev`), and both installers verify the published `sha256.txt`. |
 | Own versioning | root and `packages/cli/package.json` | Fork release line (`2.6.7`), independent of upstream dev versions. |
 | Own release workflow | `.github/workflows/release.yml` | Built by `script/build.ts`, assets `fuckcode-*` plus `sha256.txt`. Upstream publish/deploy workflows are deleted here and must stay deleted. |
 
@@ -63,7 +63,7 @@ Re-running is safe: an existing release is left alone.
 
 1. Pentest scope is enforced in the sandbox, not only by command parsing. Keep the nft allow-sets, the IPv6 table,
    the resolver allow rule, and the DNS forwarder adding each resolved address; the pre-check stays best-effort.
-2. Downloads verify `sha256.txt`; upgrades install the installer from `v<version>`, never from a branch.
+2. Downloads verify `sha256.txt`; upgrades install the installer from `v<version>`, never from a branch (`dev` / `fuck-dev`).
 3. `report_gen` writes inside the working directory only; `reverse_binary patch` stays inside `reverse.allowedDirs`
    and never writes over the original file.
 4. Cap-evicted lists keep the newest entries (`knowledge.ts`).

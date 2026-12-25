@@ -26,18 +26,19 @@ description: >-
    - записать выполненные изменения (что было, зачем, какие файлы затронуты, как проверено) в отдельную папку `.agents/skills/<skill-name>/SKILL.md`.
 3. Придерживаться принципа минимальных правок (`/ponytail ultra`: удаление лишнего важнее добавления новых абстракций).
 
-## Зафиксированные факты аудита (чтобы не перепроверять с нуля)
+## Зафиксированные факты аудита (snapshot от `f840a3c07a`, актуализировано по `97d9534065`)
 
-- **Рассинхрон версий:** `FORK.md` (`2.0.0`) ≠ root `package.json` (`2.0.6`) ≠ `packages/cli/package.json` (`2.6.7`).
-- **Противоречие по workflow:** `FORK.md` требует удалить upstream `deploy-*` / `bot-nix-hashes` / `release-*` workflow, но они всё ещё лежат в `.github/workflows/`.
-- **Противоречие по скиллам:** `FORK.md` указывает `.opencode/skills/` для security-скиллов, фактически они лежат в `.fuckcode/skills/` (32 скилла, вшиты в `packages/core/src/pentest/skills.gen.ts`).
-- **CI-пробел:** `.github/workflows/pentest-sandbox.yml` триггерится только на `dev`, а рабочая ветка форка — `fuck-dev`.
-- **Битая ссылка:** `turbo.json` ссылается на несуществующий `.github/workflows/check-test.yml`.
-- **Чужие метаданные и мусор:** `salesforce/` и `background-image/` отслеживаются в git; `.fuckcode/node_modules` (~63 MB) + `package-lock.json` — второй пакетный менеджер; пустые ghost-директории `packages/opencode` (~205 MB), `enterprise`, `lab`, `llm`, `slack`, `stories`, `storybook`, `web`.
-- **Риски безопасности:**
-  - `packages/core/src/pentest/dns-forwarder.ts` — нет фильтрации private/loopback/metadata IP перед `nft add element`; exact domain match (`example.com`) ведёт себя как wildcard.
-  - `packages/core/src/pentest/sandbox.ts` — в `spawn()` прокидывается весь `...process.env`; `proc.once("error")` молча глотает ошибки запуска; `ensureDnsForwarder()` пишет скрипт в предсказуемый путь `Global.Path.cache/pentest/dns-forwarder.ts`.
-  - Нет тестов для `packages/core/src/reverse/binary.ts`.
+> **Примечание:** перечисленные ниже пункты 1-й волны **закрыты** в коммите `97d9534065` (не брать в работу повторно). Актуальный план 2-го этапа см. в `PLAN.md` и `.agents/skills/sprint-two-plan/SKILL.md`.
+
+- [x] **Рассинхрон версий** (`97d9534065`): `FORK.md`, root `package.json`, `packages/cli/package.json` → `2.6.7`.
+- [x] **Удаление 11 upstream workflow** (`97d9534065`): `deploy-*`, `bot-*`, `release-*-rs.yml`, `triage-*` удалены.
+- [x] **Путь скиллов в `FORK.md`** (`97d9534065`): исправлен на `.fuckcode/skills/`.
+- [x] **CI-триггер `pentest-sandbox.yml`** (`97d9534065`): добавлена ветка `fuck-dev`.
+- [x] **Мусор и ghost-директории** (`97d9534065`): удалены `salesforce/`, `background-image/`, пустые директории в `packages/`.
+- [x] **DNS-фильтр** (`97d9534065`): private/loopback/link-local/metadata/multicast IPv4/IPv6 и exact vs wildcard домены в `packages/core/src/pentest/dns-forwarder.ts`.
+- [x] **Sandbox env allowlist и права `0700`/`0600`** (`97d9534065`): `packages/core/src/pentest/sandbox.ts`.
+- [x] **Тесты `reverse/binary.ts`** (`97d9534065`): `packages/core/test/reverse-binary.test.ts`.
+- [x] **Битая ссылка `check-test.yml` в `turbo.json` и `check-cli-rs.yml`** (задача `C2` на ветке `prune-gh-orphans`).
 
 ## Проверка
 

@@ -29,6 +29,14 @@ The pentest module (`pentest.enabled`) adds a separate command runner, `pentest_
 - `pasta` is preferred when installed; otherwise `unshare` is required. If neither backend can enforce rules, the command is not run.
 - Scope is only as strong as the network path. Do not run untrusted code, and do not rely on this sandbox to contain a determined attacker.
 
+### Authorized Use
+
+`pentest` and `reverse` tools are intended only for systems, binaries, and networks you own or have explicit written authorization to assess.
+
+### Reverse Engineering
+
+The reverse module (`reverse.enabled`) restricts reads and patches to `reverse.allowedDirs` when configured (symlinks resolved first). `patch` requires `reverse.allowPatch: true` and always writes a copy into `workDir`, never overwriting the original file.
+
 ### Server Mode
 
 Server mode is opt-in only. When enabled, set `OPENCODE_SERVER_PASSWORD` to require HTTP Basic Auth. Without this, the server runs unauthenticated (with a warning). It is the end user's responsibility to secure the server - any functionality it provides is not a vulnerability.
@@ -49,10 +57,6 @@ Server mode is opt-in only. When enabled, set `OPENCODE_SERVER_PASSWORD` to requ
 
 We appreciate your efforts to responsibly disclose your findings, and will make every effort to acknowledge your contributions.
 
-To report a security issue, please use the GitHub Security Advisory ["Report a Vulnerability"](https://github.com/anomalyco/opencode/security/advisories/new) tab.
+To report a security issue in this fork, please use the GitHub Security Advisory ["Report a Vulnerability"](https://github.com/NoNFake/fuckcode/security/advisories/new) tab.
 
-The team will send a response indicating the next steps in handling your report. After the initial reply to your report, the security team will keep you informed of the progress towards a fix and full announcement, and may ask for additional information or guidance.
-
-## Escalation
-
-If you do not receive an acknowledgement of your report within 6 business days, you may send an email to security@anoma.ly
+The maintainers will review the report and follow up with next steps and progress toward a fix. For vulnerabilities in upstream OpenCode itself, report them directly to upstream `anomalyco/opencode`.

@@ -1,7 +1,7 @@
 name: check-cli-rs
 
-# Checks packages/cli-rs, the Rust client, which check-test.yml leaves out. Pull requests run it only when they change
-# the client, on Linux only (mirroring check-test.yml). Pushes to dev and manual runs test both Linux and Windows; dev
+# Checks packages/cli-rs, the Rust client. Pull requests run it only when they change the client, on Linux only.
+# Pushes to dev and manual runs test both Linux and Windows; dev
 # pushes also run when the TypeScript packages below change, so a TypeScript change that breaks the client shows on dev,
 # not on other teams' pull requests. A stable release also runs it through release.yml's gate, on Linux only without
 # caches.
@@ -39,7 +39,7 @@ permissions:
 concurrency:
   # A new push to a pull request cancels its stale run. Every push, manual run, and release gate keeps its own group,
   # so each dev commit gets a verdict. Prefix with the literal workflow name because github.workflow resolves to the
-  # caller ("release") under workflow_call and would otherwise collide with verify (check-test.yml) on the same run_id.
+  # caller ("release") under workflow_call and would otherwise collide with other jobs on the same run_id.
   group: ${{ case(github.event_name == 'pull_request', format('check-cli-rs-{0}', github.event.pull_request.number), format('check-cli-rs-{0}', github.run_id)) }}
   cancel-in-progress: true
 
@@ -53,8 +53,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Pull requests and the release gate run Linux only; pushes to dev and manual runs also run Windows, mirroring
-        # check-test.yml.
+        # Pull requests and the release gate run Linux only; pushes to dev and manual runs also run Windows.
         settings: ${{ fromJSON((github.event_name == 'pull_request' || inputs.release_gate) && '[{"name":"linux","host":"blacksmith-4vcpu-ubuntu-2404"}]' || '[{"name":"linux","host":"blacksmith-4vcpu-ubuntu-2404"},{"name":"windows","host":"blacksmith-4vcpu-windows-2025"}]') }}
     runs-on: ${{ matrix.settings.host }}
     timeout-minutes: 60

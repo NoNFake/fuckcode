@@ -34,5 +34,15 @@ const body = entries
   )
   .join("\n")
 
-fs.writeFileSync(outFile, `export const EMBEDDED_SKILLS = [\n${body}\n] as const\n`)
+const output = `export const EMBEDDED_SKILLS = [\n${body}\n] as const\n`
+if (process.argv.includes("--check")) {
+  const current = fs.existsSync(outFile) ? fs.readFileSync(outFile, "utf-8") : ""
+  if (current !== output) {
+    console.error(`${path.relative(root, outFile)} is out of date. Run: bun packages/cli/script/generate-embedded-skills.ts`)
+    process.exit(1)
+  }
+  console.log(`embedded skills up to date (${entries.length})`)
+  process.exit(0)
+}
+fs.writeFileSync(outFile, output)
 console.log(`embedded skills: ${entries.length} -> ${path.relative(root, outFile)}`)

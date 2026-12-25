@@ -3,7 +3,7 @@
 - Keep `@opencode/ai` (`packages/ai`) and `opencode-ai` (`packages/ai-rs`) in sync at all times; see `packages/ai/AGENTS.md` and `packages/ai-rs/AGENTS.md`.
 - Keep runtime dependencies directed from Schema to Core and Protocol, then from Core and Protocol to Server. Client runtime code may depend on Schema and Protocol but never Core or Server; `sdk` composes Client, Core, and Server.
 - This repository does not use Changesets. Do not add `.changeset` files; follow the existing release workflow instead.
-- The default branch is `dev`. Base branches and worktrees on `origin/dev`, target PRs at `dev`, and diff against `origin/dev` unless told otherwise.
+- The default branch in this fork is `fuck-dev` (upstream `anomalyco/opencode` uses `dev`). Base branches and worktrees on `origin/fuck-dev`, target PRs at `fuck-dev`, and diff against `origin/fuck-dev` unless told otherwise.
 
 ## Live TUI Testing
 
