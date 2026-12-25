@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version without leading v (e.g. 1.18.30)"
+        description: "Version without leading v (e.g. 2.6.7)"
         required: true
         type: string
 

@@ -12,11 +12,11 @@ additions and its own release pipeline. Product overview: `README`. Contribution
 | Reverse-engineering tools | `packages/core/src/reverse/` | `reverse.allowedDirs` and `allowPatch`; patching never overwrites the original file. |
 | Token saving / eco mode | `packages/core/src/tool-output.ts`, `token-saving-state.ts`, `config/plugin/tool-output.ts` | TUI writes the toggle to a state file; the worker reloads caps when it changes. Do not cache the toggle at startup. |
 | Verify indicator (`verify N`) | `packages/tui/src/util/verify.ts`, prompt footer | Heuristic only; it is not a correctness proof. |
-| Security skill catalog | `.opencode/skills/` | Loaded on demand by task context. |
+| Security skill catalog | `.fuckcode/skills/` | Loaded on demand by task context. |
 | Fork red palette | `packages/tui/src/theme/assets/v2/opencode.json` | Brand accent is red. Keep it while upstream adds themes. |
 | Distinct service ports | `packages/cli/src/services/service-config.ts` | `0xf0c0` (releases) / `0xf0c1` (local) so FuckCode and upstream OpenCode can run side by side. |
 | Own installer / updater | `install`, `install.ps1`, `packages/cli/src/services/updater.ts` | Installer is fetched from the release tag, never `dev`, and both installers verify the published `sha256.txt`. |
-| Own versioning | root and `packages/cli/package.json` | Fork release line (`2.0.0`), independent of upstream dev versions. |
+| Own versioning | root and `packages/cli/package.json` | Fork release line (`2.6.7`), independent of upstream dev versions. |
 | Own release workflow | `.github/workflows/release.yml` | Built by `script/build.ts`, assets `fuckcode-*` plus `sha256.txt`. Upstream publish/deploy workflows are deleted here and must stay deleted. |
 
 ## Updating from upstream
@@ -30,7 +30,7 @@ Expect conflicts in the files below. Resolution policy:
 - `.github/workflows/deploy.yml`, `publish.yml`, `nix-hashes.yml` (and siblings): keep deleted. This fork uses `release.yml`.
 - `CHANGELOG.md`: keep the fork file. Do not import upstream release sections.
 - `package.json`, `packages/cli/package.json`, `bun.lock`: take the upstream file, then re-apply the fork
-  description (root), version `2.0.0` (root and CLI), the `fuckcode` bin entry, and the `sync` / `build` / `build:all` scripts.
+  description (root), version `2.6.7` (root and CLI), the `fuckcode` bin entry, and the `sync` / `build` / `build:all` scripts.
   Run `bun install` afterwards.
 - `packages/cli/src/services/service-config.ts`: keep the fork ports, keep upstream's platform handling
   (Windows remaps ports `0xC000-0xFFFF` into the `0xB000` block). Update `packages/cli/test/service.test.ts` expectations with it.
@@ -52,7 +52,7 @@ bun run check            # canonical lint + typecheck from the repo root
 ## Releasing
 
 ```sh
-bun script/release.ts 2.0.1   # prompts, then triggers .github/workflows/release.yml on dev
+bun script/release.ts 2.6.8   # prompts, then triggers .github/workflows/release.yml on dev
 ```
 
 The workflow builds all platforms (`bun run build:all`), fails when a build output is missing, packages
