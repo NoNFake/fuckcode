@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { intelligenceLevel, intelligenceScore } from "../src/component/model-intelligence"
+import { intelligenceLevel, intelligenceScore, parseIntelligenceHtml } from "../src/component/model-intelligence"
 
 test("matches catalog names across case, punctuation, provider prefix, and trailing dates", () => {
   expect(intelligenceScore({ id: "whatever", name: "Claude Opus 5.5" })).toBe(58.4)
@@ -21,4 +21,20 @@ test("classifies scores into high (green), medium (orange), and low (red) tiers"
   expect(intelligenceLevel(25)).toBe("medium")
   expect(intelligenceLevel(23.1)).toBe("low")
   expect(intelligenceLevel(4.3)).toBe("low")
+})
+
+test("parses initialModels from Next.js __next_f payload and keeps highest score per release", () => {
+  const payload = JSON.stringify({
+    initialModels: [
+      { name: "Claude Opus 5.6 (max)", release: { name: "Claude Opus 5.6" }, intelligenceIndex: 65.24 },
+      { name: "Claude Opus 5.6 (low)", release: { name: "Claude Opus 5.6" }, intelligenceIndex: 51.1 },
+      { name: "New Model [v2]", score: 39.66 },
+      { name: "Unscored Model", intelligenceIndex: null },
+    ],
+  })
+  const html = `<script>self.__next_f.push([1,${JSON.stringify(payload)}])</script>`
+  expect(parseIntelligenceHtml(html)).toEqual({
+    "Claude Opus 5.6": 65.2,
+    "New Model [v2]": 39.7,
+  })
 })

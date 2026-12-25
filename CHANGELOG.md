@@ -23,10 +23,15 @@ Release notes in this repository are generated from git history, not hand-writte
 
 ## [Unreleased]
 
+## [2.6.7] - 2026-12-25
+
 ### Changed
 
 - Synced with upstream OpenCode dev (2.6.7): session engine, model discovery, MCP and OAuth flows, usage views, and the Rust desktop app.
 - Aligned fork version metadata to `2.6.7` across the root package, CLI package, `FORK.md`, and release workflow, and pointed repository metadata to `NoNFake/fuckcode`.
+- Aligned `README`, `install`, `FORK.md`, and `AGENTS.md` to reference release tag `v2.6.7` (instead of a branch) for installer downloads and `fuck-dev` as the fork's default branch.
+- Enabled `fuck-dev` in `.github/workflows/check.yml` so lint, typecheck, and embedded-skill drift checks run on the fork's default branch.
+- Added `--check` mode to `packages/cli/script/generate-embedded-skills.ts` and wired it into CI to catch drift between `.fuckcode/skills/` and `packages/core/src/pentest/skills.gen.ts`.
 - Tool output previews keep both the start and the end of long output, and the cut marker includes the fork's tokens-saved count.
 - The model dialog keeps usage limits and `ctrl+s` sorting alongside upstream's model discovery state.
 - The updater keeps the fork's GitHub release download and checksum verification, and recognizes both FuckCode and OpenCode binary locations.
@@ -34,14 +39,19 @@ Release notes in this repository are generated from git history, not hand-writte
 ### Security
 
 - The pentest DNS forwarder now rejects non-global IPv4/IPv6 addresses (private, loopback, link-local, metadata, multicast, and IPv4-mapped equivalents) before adding them to the sandbox `nft` allow-set, and distinguishes exact domains from `*.` wildcards.
-- Sandboxed pentest commands receive a minimal environment allowlist instead of inheriting all host `process.env` secrets, materialize `dns-forwarder.ts` with `0700`/`0600` permissions, and report spawn failures instead of swallowing them silently.
+- Sandboxed pentest commands receive a minimal environment allowlist instead of inheriting all host `process.env` secrets, prevent `extraEnv` from re-enabling proxy variables (`http_proxy`, `https_proxy`, `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `no_proxy`), materialize `dns-forwarder.ts` with `0700`/`0600` permissions, and report spawn failures instead of swallowing them silently.
+- Updated `SECURITY.md` to route vulnerability reports to `NoNFake/fuckcode` GitHub Security Advisories (removing upstream `security@anoma.ly`), document authorized-use scope, and describe `reverse` directory/patch boundaries.
+- Restored `.fuckcode/skills/ai/offensive-ai-security/SKILL.md` from `a41c140ed1` to remove jailbreak-style override text introduced in `d40297e8e2` and keep it aligned with `packages/core/src/pentest/skills.gen.ts`.
 
 ### Removed
 
-- Removed unused upstream `random` and `sso` scripts, 11 obsolete upstream GitHub workflows, `salesforce/`, and `background-image/`.
+- Removed unused upstream `random` and `sso` scripts, 11 obsolete upstream GitHub workflows, `salesforce/`, and `background-image/` (dead upstream assets unused by the fork).
+- Removed orphaned `.github/workflows/check-bot-scope.yml`, `.github/nix-hashes/`, and `.github/catalog-refresh/` (leftovers from deleted upstream `bot-nix-hashes.yml` and `bot-catalog-refresh.yml` with zero active callers).
+- Removed stale `check-test.yml` references from `turbo.json` and `.github/workflows/check-cli-rs.yml` (workflow no longer exists).
 
 ### Fixed
 
+- Artificial Analysis Intelligence Index scores now fetch live `initialModels` data from `https://artificialanalysis.ai/evaluations/artificial-analysis-intelligence-index` with a 24h local cache (`$XDG_CACHE_HOME/opencode/aa-intelligence.json`), a Solid reactivity signal so open dialogs update immediately on refresh, and the built-in snapshot preserved as offline/rotated-model fallback — fixes stale scores and missing scores for newly released models.
 - Large tool outputs no longer stall token estimation on long runs of repeated content.
 - `fuckcode` command help, global paths, and keybindings remain the fork defaults after the sync.
 
