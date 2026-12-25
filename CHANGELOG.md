@@ -26,9 +26,19 @@ Release notes in this repository are generated from git history, not hand-writte
 ### Changed
 
 - Synced with upstream OpenCode dev (2.6.7): session engine, model discovery, MCP and OAuth flows, usage views, and the Rust desktop app.
+- Aligned fork version metadata to `2.6.7` across the root package, CLI package, `FORK.md`, and release workflow, and pointed repository metadata to `NoNFake/fuckcode`.
 - Tool output previews keep both the start and the end of long output, and the cut marker includes the fork's tokens-saved count.
 - The model dialog keeps usage limits and `ctrl+s` sorting alongside upstream's model discovery state.
 - The updater keeps the fork's GitHub release download and checksum verification, and recognizes both FuckCode and OpenCode binary locations.
+
+### Security
+
+- The pentest DNS forwarder now rejects non-global IPv4/IPv6 addresses (private, loopback, link-local, metadata, multicast, and IPv4-mapped equivalents) before adding them to the sandbox `nft` allow-set, and distinguishes exact domains from `*.` wildcards.
+- Sandboxed pentest commands receive a minimal environment allowlist instead of inheriting all host `process.env` secrets, materialize `dns-forwarder.ts` with `0700`/`0600` permissions, and report spawn failures instead of swallowing them silently.
+
+### Removed
+
+- Removed unused upstream `random` and `sso` scripts, 11 obsolete upstream GitHub workflows, `salesforce/`, and `background-image/`.
 
 ### Fixed
 
