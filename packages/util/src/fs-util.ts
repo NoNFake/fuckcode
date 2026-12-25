@@ -1,5 +1,6 @@
-import path, { dirname, isAbsolute, join, relative, sep } from "path"
+import path, { dirname, join, type PlatformPath } from "path"
 import { realpathSync } from "fs"
+import { lookup } from "mime-types"
 import { Context, Effect, FileSystem, Layer, Schema } from "effect"
 import type { PlatformError } from "effect/PlatformError"
 import { Glob } from "./glob.js"
@@ -60,15 +61,13 @@ export namespace FSUtil {
       })
 
       const readFileStringSafe = Effect.fn("FileSystem.readFileStringSafe")(function* (path: string) {
-        return yield* fs
-          .readFileString(path)
-          .pipe(
-            Effect.catchIf(
-              (error) =>
-                error.reason._tag === "NotFound" || error.reason._tag === "BadResource" || isAccessDenied(error),
-              () => Effect.undefined,
-            ),
-          )
+        return yield* fs.readFileString(path).pipe(
+          Effect.catchIf(
+            (error) =>
+              error.reason._tag === "NotFound" || error.reason._tag === "BadResource" || isAccessDenied(error),
+            () => Effect.undefined,
+          ),
+        )
       })
 
       const isDir = Effect.fn("FileSystem.isDir")(function* (path: string) {
@@ -112,10 +111,10 @@ export namespace FSUtil {
 
       const ensureDir = Effect.fn("FileSystem.ensureDir")(function* (path: string) {
         yield* fs.makeDirectory(path, { recursive: true }).pipe(
-          // Bun on Windows can throw EEXIST here despite recursive mode.
-          // https://github.com/oven-sh/bun/issues/21901
+          // Bun on Windows can throw EEXIST here despite recursive mode (oven-sh/bun#21901),
+          // and CreateDirectoryW returns ERROR_ACCESS_DENIED (EPERM) on existing volume roots.
           Effect.catchIf(
-            (error) => error.reason._tag === "AlreadyExists",
+            (error) => error.reason._tag === "AlreadyExists" || isAccessDenied(error),
             (error) => isDir(path).pipe(Effect.flatMap((exists) => (exists ? Effect.void : Effect.fail(error)))),
           ),
         )
@@ -133,7 +132,7 @@ export namespace FSUtil {
             (e) => e.reason._tag === "NotFound",
             () =>
               Effect.gen(function* () {
-                yield* fs.makeDirectory(dirname(path), { recursive: true })
+                yield* ensureDir(dirname(path))
                 yield* write
               }),
           ),
@@ -220,17 +219,13 @@ export namespace FSUtil {
     if (error.reason._tag === "PermissionDenied") return true
     const cause = error.reason.cause
     return (
-      error.reason._tag === "Unknown" &&
-      cause instanceof globalThis.Error &&
-      "code" in cause &&
-      cause.code === "EPERM"
+      error.reason._tag === "Unknown" && cause instanceof globalThis.Error && "code" in cause && cause.code === "EPERM"
     )
   }
 
   // Pure helpers that don't need Effect (path manipulation, sync operations)
   export function mimeType(p: string): string {
-    // Bun appends ";charset=utf-8" to text types; callers and tests expect the bare type.
-    return Bun.file(p).type.split(";")[0] || "application/octet-stream"
+    return lookup(p) || "application/octet-stream"
   }
 
   export function normalizePath(p: string): string {
@@ -262,6 +257,18 @@ export namespace FSUtil {
       .replace(/^\/mnt\/([a-zA-Z])(?:\/|$)/, (_, drive) => `${drive.toUpperCase()}:/`)
   }
 
+  /**
+   * Expand a leading `~`, `~/` and, for Windows homes, `~\` to `home`. Anything else, including `~user`, is returned unchanged.
+   * Uses the path rules of `home` (falling back to the host platform) so a Windows home stays `\`-separated on POSIX
+   * and a POSIX home keeps literal `~\` names intact.
+   */
+  export function expandHome(input: string, home: string) {
+    if (input === "~") return home
+    const rules = path.posix.isAbsolute(home) ? path.posix : path.win32.isAbsolute(home) ? path.win32 : path
+    if (!input.startsWith("~/") && !(rules.sep === "\\" && input.startsWith("~\\"))) return input
+    return rules.join(home, input.slice(2))
+  }
+
   export const ignoredDirectories = ["node_modules", ".git", ".venv", "venv", "__pycache__"]
 
   export const ignoreGlobs = [...ignoredDirectories, `**/{${ignoredDirectories.join(",")}}/**`]
@@ -270,8 +277,8 @@ export namespace FSUtil {
     return contains(a, b) || contains(b, a)
   }
 
-  export function contains(parent: string, child: string) {
-    const result = relative(parent, child)
-    return result === "" || (!isAbsolute(result) && result !== ".." && !result.startsWith(`..${sep}`))
+  export function contains(parent: string, child: string, platform: PlatformPath = path) {
+    const result = platform.relative(parent, child)
+    return result === "" || (!platform.isAbsolute(result) && result !== ".." && !result.startsWith(`..${platform.sep}`))
   }
 }

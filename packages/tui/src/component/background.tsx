@@ -1,5 +1,5 @@
 import { RGBA } from "@opentui/core"
-import { useTerminalDimensions } from "@opentui/solid"
+import { useTerminalDimensions } from "../util/terminal-dimensions"
 import { spawnSync } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import os from "node:os"

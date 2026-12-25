@@ -1,4 +1,5 @@
 import HomeFooter from "../feature-plugins/home/footer"
+import Pet from "../feature-plugins/pet"
 import PromptBtw from "../feature-plugins/prompt/btw"
 import PromptFooter from "../feature-plugins/prompt/footer"
 import SidebarContext from "../feature-plugins/sidebar/context"
@@ -16,6 +17,7 @@ import Merman from "@opencode/merman/plugin"
 
 export const builtins = [
   HomeFooter,
+  Pet,
   PromptFooter,
   PromptBtw,
   SidebarContext,

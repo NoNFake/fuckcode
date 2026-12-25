@@ -10,6 +10,7 @@ import { ConfigCompaction } from "./config/compaction.js"
 import { ConfigCommand } from "./config/command.js"
 import { ConfigExperimental } from "./config/experimental.js"
 import { ConfigFormatter } from "./config/formatter.js"
+import { ConfigIdentity } from "./config/identity.js"
 import { ConfigLSP } from "./config/lsp.js"
 import { ConfigMCP } from "./config/mcp.js"
 import { ConfigModel } from "./config/model.js"
@@ -56,6 +57,10 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   timezone: Schema.String.pipe(optional).annotate({
     description: "IANA time zone for schedules, e.g. America/Los_Angeles. Defaults to the server's local zone",
   }),
+  automations: Schema.Boolean.pipe(optional).annotate({
+    description:
+      "Run prompts, shell commands or Code Mode actions on a timer, on a cron schedule, or on push events from connected MCP servers. Defaults to true; set false to disable.",
+  }),
   permissions: Permission.Ruleset.pipe(optional).annotate({
     description: "Ordered tool permission rules applied to agent tool use",
   }),
@@ -91,6 +96,9 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   }),
   pentest: Schema.Struct({
     enabled: Schema.Boolean.pipe(optional).annotate({ description: "Enable pentest sandbox mode" }),
+    sandbox: Schema.Boolean.pipe(optional).annotate({
+      description: "Run pentest_shell inside an isolated nft network sandbox (default: true)",
+    }),
     scope: Schema.Struct({
       domains: Schema.Array(Schema.String).pipe(optional).annotate({
         description: "Allowed domains for DNS whitelist",
@@ -105,6 +113,9 @@ export class Info extends Schema.Class<Info>("Config.Info")({
     }).pipe(optional).annotate({ description: "Target scope for network isolation" }),
     sandboxTimeout: Schema.Number.pipe(optional).annotate({ description: "Sandbox timeout in milliseconds" }),
     evidenceDir: Schema.String.pipe(optional).annotate({ description: "Directory for evidence storage" }),
+    proxy: Schema.String.pipe(optional).annotate({
+      description: "HTTP/HTTPS proxy URL for pentest tools (e.g. http://127.0.0.1:8080 for Burp Suite)",
+    }),
     oob: Schema.Struct({
       server: Schema.String.pipe(optional).annotate({
         description: "Comma-separated interactsh servers (default: public oast.pro and friends)",
@@ -159,11 +170,23 @@ export class Info extends Schema.Class<Info>("Config.Info")({
     description: "Keep recently active sessions warm with transient model requests (default: false)",
   }),
   providers: Schema.Record(Schema.String, ConfigProvider.Info).pipe(optional),
+  identities: Schema.Record(Schema.String, ConfigIdentity.Info).pipe(optional).annotate({
+    description:
+      "Named ways to get a token from a company identity provider, which providers and remote MCP servers name in `identity`.",
+  }),
   experimental: ConfigExperimental.Info.pipe(optional),
 }) {}
 
+const AgentPatch = Schema.Struct({
+  model: Schema.NullOr(ConfigModel.Short).pipe(optional),
+})
+
 export const Patch = Schema.Struct({
-  shell: Schema.NullOr(Schema.String),
+  shell: Schema.NullOr(Schema.String).pipe(optional),
+  agents: Schema.Record(Schema.NonEmptyString, AgentPatch).pipe(optional),
+  experimental: Schema.Struct({
+    mcp_apps: Schema.NullOr(Schema.Boolean).pipe(optional),
+  }).pipe(optional),
 }).annotate({ identifier: "Config.Patch" })
 export interface Patch extends Schema.Schema.Type<typeof Patch> {}
 

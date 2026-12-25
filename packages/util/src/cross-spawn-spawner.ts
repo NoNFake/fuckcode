@@ -1,8 +1,10 @@
 import { isArrayNonEmpty } from "effect/Array"
-import * as NodeSink from "@effect/platform-node/NodeSink"
-import * as NodeStream from "@effect/platform-node/NodeStream"
+import { fromWritable } from "@effect/platform-node/NodeSink"
+import { fromReadable } from "@effect/platform-node/NodeStream"
 import {
+  Context,
   Deferred,
+  Duration,
   Effect,
   Exit,
   FileSystem,
@@ -11,6 +13,7 @@ import {
   PlatformError,
   Predicate,
   Redacted,
+  Result,
   Sink,
   Stream,
 } from "effect"
@@ -168,6 +171,11 @@ const makeCrossSpawnSpawner = Effect.gen(function* () {
   const env = (opts: ChildProcess.CommandOptions) => {
     if (opts.env === undefined) return opts.extendEnv ? globalThis.process.env : undefined
     const result: Record<string, string | undefined> = opts.extendEnv ? { ...globalThis.process.env } : {}
+    // Windows ignores case in variable names. A child given two spellings keeps only one, which could be the host's.
+    if (globalThis.process.platform === "win32") {
+      const names = new Set(Object.keys(opts.env).map((name) => name.toUpperCase()))
+      for (const name of Object.keys(result)) if (names.has(name.toUpperCase())) delete result[name]
+    }
     for (const [key, value] of Object.entries(opts.env)) {
       if (value === undefined) delete result[key]
       else result[key] = unwrap(value)
@@ -254,7 +262,7 @@ const makeCrossSpawnSpawner = Effect.gen(function* () {
       let sink: Sink.Sink<void, Uint8Array, never, PlatformError.PlatformError> = Sink.drain
       if (node && "write" in node) {
         handleInputErrors(node)
-        sink = NodeSink.fromWritable({
+        sink = fromWritable({
           evaluate: () => node,
           onError: (err) => toPlatformError(`fromWritable(fd${fd})`, toError(err), command),
           endOnDone: true,
@@ -282,7 +290,7 @@ const makeCrossSpawnSpawner = Effect.gen(function* () {
         node.pipe(tap)
         const onError = (err: unknown) => toPlatformError(`fromReadable(fd${fd})`, toError(err), command)
         stream = Stream.suspend(() =>
-          error === undefined ? NodeStream.fromReadable({ evaluate: () => tap, onError }) : Stream.fail(onError(error)),
+          error === undefined ? fromReadable({ evaluate: () => tap, onError }) : Stream.fail(onError(error)),
         )
       }
       if (sink) stream = Stream.transduce(stream, sink)
@@ -322,7 +330,7 @@ const makeCrossSpawnSpawner = Effect.gen(function* () {
       let sink: Sink.Sink<void, unknown, never, PlatformError.PlatformError> = Sink.drain
       if (Predicate.isNotNull(proc.stdin)) {
         handleInputErrors(proc.stdin)
-        sink = NodeSink.fromWritable({
+        sink = fromWritable({
           evaluate: () => proc.stdin!,
           onError: (err) => toPlatformError("fromWritable(stdin)", toError(err), command),
           endOnDone: cfg.endOnDone,
@@ -346,7 +354,7 @@ const makeCrossSpawnSpawner = Effect.gen(function* () {
       const buffer = new PassThrough()
       readable.on("error", (cause) => buffer.destroy(toError(cause)))
       readable.pipe(buffer)
-      return NodeStream.fromReadable({
+      return fromReadable({
         evaluate: () => buffer,
         onError: (cause) => toPlatformError(`fromReadable(${name})`, toError(cause), command),
       }).pipe(
@@ -369,11 +377,30 @@ const makeCrossSpawnSpawner = Effect.gen(function* () {
     return { stdout, stderr, all: Stream.merge(stdout, stderr) }
   }
 
-  const launchProcess = (command: ChildProcess.StandardCommand, opts: NodeChildProcess.SpawnOptions) =>
+  // A Microsoft Store app execution alias, such as Store PowerShell 7 in %LOCALAPPDATA%\Microsoft\WindowsApps, is a
+  // reparse point that stat rejects with EACCES. cross-spawn then cannot find it and runs it through
+  // `cmd.exe /d /s /c`, which drops everything after the first newline of the command line. Launch the target of
+  // the link instead, read on every spawn because a Store update moves it.
+  const executable = (file: string) => {
+    if (globalThis.process.platform !== "win32" || !path.isAbsolute(file)) return Effect.succeed(file)
+    return fs.readLink(file).pipe(
+      Effect.map((target) => path.resolve(path.dirname(file), target)),
+      Effect.orElseSucceed(() => file),
+    )
+  }
+
+  const launchProcess = (command: ChildProcess.StandardCommand, file: string, opts: NodeChildProcess.SpawnOptions) =>
     Effect.callback<Spawned, PlatformError.PlatformError>((resume) => {
       const closed = Deferred.makeUnsafe<readonly [code: number | null, signal: NodeJS.Signals | null]>()
       const exited = Deferred.makeUnsafe<readonly [code: number | null, signal: NodeJS.Signals | null]>()
-      const proc = launch(command.command, command.args.map(unwrap), opts)
+      // cross-spawn throws instead of spawning when a line break would reach cmd.exe (for a .cmd or .bat on Windows),
+      // which can't pass it on.
+      const launched = Result.try(() => launch(file, command.args.map(unwrap), opts))
+      if (Result.isFailure(launched)) {
+        resume(Effect.fail(toPlatformError("spawn", launched.failure as NodeJS.ErrnoException, command)))
+        return
+      }
+      const proc = launched.success
       let settle = () => {}
       let end = false
       let exit: readonly [code: number | null, signal: NodeJS.Signals | null] | undefined
@@ -418,8 +445,8 @@ const makeCrossSpawnSpawner = Effect.gen(function* () {
     command: ChildProcess.StandardCommand,
     opts: NodeChildProcess.SpawnOptions,
   ) {
-    yield* Effect.logInfo("spawning process", { command: command.command, args: command.args, cwd: opts.cwd })
-    const [proc, closed, exited, settle] = yield* launchProcess(command, opts)
+    yield* Effect.logDebug("spawning process", { command: command.command, args: command.args, cwd: opts.cwd })
+    const [proc, closed, exited, settle] = yield* launchProcess(command, yield* executable(command.command), opts)
     const stopOutput = yield* Deferred.make<void>()
     // Register before process release so the deadline remains active during termination.
     yield* Effect.forkScoped(
@@ -429,7 +456,8 @@ const makeCrossSpawnSpawner = Effect.gen(function* () {
         // Almost every ecosystem has tried to fix this; there's no single "good" answer here.
         // Calls that trigger this are e.g. dotnet build with warmed MSBuild processes, agent-browser, etc.
         // One shared deadline covers stdout and stderr, then the output pump finishes its file.
-        if ((yield* Effect.timeoutOption(Deferred.await(closed), "1 second"))._tag === "Some") return
+        const captureDeadline = yield* CaptureDeadline
+        if ((yield* Effect.timeoutOption(Deferred.await(closed), captureDeadline))._tag === "Some") return
         yield* Deferred.succeed(stopOutput, undefined)
         discard(proc.stdout)
         discard(proc.stderr)
@@ -675,6 +703,10 @@ const layer: Layer.Layer<ChildProcessSpawner, never, FileSystem.FileSystem | Pat
   ChildProcessSpawner,
   makeCrossSpawnSpawner,
 )
+
+export const CaptureDeadline = Context.Reference<Duration.Input>("@opencode/CrossSpawnSpawner/CaptureDeadline", {
+  defaultValue: () => "1 second",
+})
 
 export const node = makeGlobalNode({ service: ChildProcessSpawner, layer, deps: [filesystem, path] })
 

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version without leading v (e.g. 1.18.30)"
+        description: "Version without leading v (e.g. 2.6.7)"
         required: true
         type: string
 
@@ -35,20 +35,36 @@ jobs:
           echo "value=${version#v}" >> "$GITHUB_OUTPUT"
 
       - name: Build all platforms
-        run: bun run build:all
+        run: bun run build:all -- --skip-web-ui
         env:
           OPENCODE_VERSION: ${{ steps.version.outputs.value }}
           OPENCODE_CHANNEL: latest
 
       - name: Publish release
         run: |
-          gh release view "v${{ steps.version.outputs.value }}" --repo "${{ github.repository }}" >/dev/null 2>&1 ||
-          gh release create "v${{ steps.version.outputs.value }}" \
-            ./dist/*.tar.gz \
-            ./dist/*.zip \
-            ./dist/sha256.txt \
-            --title "v${{ steps.version.outputs.value }}" \
-            --generate-notes \
-            --repo "${{ github.repository }}"
+          if ! gh release view "v${{ steps.version.outputs.value }}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            awk -v ver="${{ steps.version.outputs.value }}" '
+              $0 ~ "^## \\[" ver "\\]" { f=1; next }
+              /^## \[/ { f=0 }
+              f
+            ' CHANGELOG.md > /tmp/release-notes.md
+            if [ -s /tmp/release-notes.md ]; then
+              gh release create "v${{ steps.version.outputs.value }}" \
+                ./dist/*.tar.gz \
+                ./dist/*.zip \
+                ./dist/sha256.txt \
+                --title "v${{ steps.version.outputs.value }}" \
+                --notes-file /tmp/release-notes.md \
+                --repo "${{ github.repository }}"
+            else
+              gh release create "v${{ steps.version.outputs.value }}" \
+                ./dist/*.tar.gz \
+                ./dist/*.zip \
+                ./dist/sha256.txt \
+                --title "v${{ steps.version.outputs.value }}" \
+                --generate-notes \
+                --repo "${{ github.repository }}"
+            fi
+          fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

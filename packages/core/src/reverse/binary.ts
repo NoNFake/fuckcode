@@ -186,7 +186,7 @@ function assemble(file: string, asm: string) {
   }
 }
 
-async function patchFile(config: ReverseConfig.Config, params: Params, file: string, pattern: Buffer) {
+export async function patchFile(config: ReverseConfig.Config, params: Params, file: string, pattern: Buffer) {
   if (!config.allowPatch) throw new Error("Patching is disabled. Set reverse.allowPatch=true to enable it.")
   const offset = params.offset
   if (offset === undefined || offset < 0) throw new Error("patch requires a non-negative offset")

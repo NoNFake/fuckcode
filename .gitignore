@@ -15,6 +15,7 @@ target/
 *.bun-build
 tsconfig.tsbuildinfo
 a.out
+.astro/
 
 # Logs, Cache & Temporary Files
 tmp/
@@ -71,3 +72,6 @@ dist-node
 .scripts
 .cache
 RELEASE_REVIEW.md
+
+# Legal drafts pending review are kept outside the repository; never copy them in.
+legal-drafts-private/
