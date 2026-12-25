@@ -155,7 +155,13 @@ const make = Effect.gen(function* () {
       .pipe(Effect.flatMap((text) => Effect.try(() => JSON.parse(text))))
     // Source invocations run inside Bun or Node, which may themselves be npm packages.
     if (!/^@opencode(?:-ai)?\/cli(?:-node)?$/.test(manifest.name)) return
-    if (Object.values(manifest.bin ?? {}).some((bin) => path.resolve(directory, bin) === executable))
+    const server = /^opencode-server(?:\.exe)?$/i.test(path.basename(executable))
+    if (
+      Object.values(manifest.bin ?? {}).some((bin) => {
+        const target = path.resolve(directory, bin)
+        return target === executable || (server && path.dirname(target) === path.dirname(executable))
+      })
+    )
       return manifest.name
   }).pipe(Effect.orElseSucceed(() => undefined))
   // "opencode" is Homebrew Core's formula; the others are published to anomalyco/tap.
@@ -226,11 +232,13 @@ const make = Effect.gen(function* () {
       )
   })
 
+  const suffix = process.platform === "win32" ? ".exe" : ""
   const curlCandidates = [
-    path.resolve(global.home, ".local", "bin", process.platform === "win32" ? "fuckcode.exe" : "fuckcode"),
+    path.resolve(global.home, ".local", "bin", `fuckcode${suffix}`),
     ...(process.platform === "win32" && process.env.LOCALAPPDATA !== undefined
       ? [path.resolve(process.env.LOCALAPPDATA, "Programs", "fuckcode", "bin", "fuckcode.exe")]
       : []),
+    ...["opencode", "opencode-server"].map((name) => path.resolve(global.home, ".opencode", "bin", `${name}${suffix}`)),
   ]
   const curlBinaries = yield* Effect.forEach(curlCandidates, (candidate) =>
     fs.realPath(candidate).pipe(Effect.orElseSucceed(() => candidate)),

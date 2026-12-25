@@ -21,3 +21,13 @@ test("treats none inside a keybind array as disabled", () => {
   ).toMatchObject([{ key: "ctrl+b" }])
   expect(parse({ sidebar_toggle: ["none"] }).sidebar_toggle).toEqual([])
 })
+
+test("keeps the model dialog usage and sort keybinds configurable", () => {
+  expect(TuiKeybind.Definitions["model.dialog.usage"].default).toBe("ctrl+u")
+  expect(TuiKeybind.Definitions["model.dialog.sort"].default).toBe("ctrl+s")
+  expect(
+    resolve({ keybinds: { "model.dialog.usage": "ctrl+y" } }, { terminalSuspend: true }).keybinds.get(
+      "model.dialog.usage",
+    ),
+  ).toMatchObject([{ key: "ctrl+y" }])
+})

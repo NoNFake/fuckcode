@@ -23,6 +23,18 @@ Release notes in this repository are generated from git history, not hand-writte
 
 ## [Unreleased]
 
+### Changed
+
+- Synced with upstream OpenCode dev (2.6.7): session engine, model discovery, MCP and OAuth flows, usage views, and the Rust desktop app.
+- Tool output previews keep both the start and the end of long output, and the cut marker includes the fork's tokens-saved count.
+- The model dialog keeps usage limits and `ctrl+s` sorting alongside upstream's model discovery state.
+- The updater keeps the fork's GitHub release download and checksum verification, and recognizes both FuckCode and OpenCode binary locations.
+
+### Fixed
+
+- Large tool outputs no longer stall token estimation on long runs of repeated content.
+- `fuckcode` command help, global paths, and keybindings remain the fork defaults after the sync.
+
 ## [2.0.6] - 2026-12-08
 
 ### Added

@@ -16,8 +16,11 @@ import { testEffect } from "../lib/effect"
 import { PluginTestLayer } from "./fixture"
 import PROMPT_META from "../../src/plugin/system-prompt/meta.txt"
 import PROMPT_BASE from "../../src/session/runner/prompt/system.txt"
+import PROMPT_META_EMBER from "../../src/plugin/system-prompt/meta-ember.txt"
+import PROMPT_KIMI from "../../src/plugin/system-prompt/kimi.txt"
 import PROMPT_GPT_6_2 from "../../src/plugin/system-prompt/gpt-6.2.txt"
 import PROMPT_ASTRA from "../../src/plugin/system-prompt/gpt-astra.txt"
+import PROMPT_ASTRA_6_3 from "../../src/plugin/system-prompt/gpt-astra-6.3.txt"
 import PROMPT_TRINITY from "../../src/plugin/system-prompt/trinity.txt"
 import PROMPT_ANTHROPIC from "../../src/plugin/system-prompt/anthropic.txt"
 
@@ -70,6 +73,14 @@ describe("OptimizePlugin", () => {
           "gpt-6-2-sol",
           "openai-gpt-62-sol",
           "gpt-6.2-astra",
+          "gpt-6.1-astra",
+          "gpt-astra-latest",
+          "~openai/gpt-astra-latest",
+          "gpt-6.3-astra",
+          "gpt-6.4-astra",
+          "gpt-7-astra",
+          "openai/gpt-6-3-astra-fast",
+          "gateway-gpt-63-astra",
           "gpt-sol-latest",
           "gpt-latest",
           "gpt-6.3-sol",
@@ -79,6 +90,13 @@ describe("OptimizePlugin", () => {
         editor.models.update(Provider.ID.make("test"), Model.ID.make("meta/muse-spark-1.1"), (model) => {
           model.name = "Muse Spark"
         })
+        for (const [id, family] of [
+          ["k3.1-pro", "kimi-pro"],
+          ["qwen/qwen3.8-27b-kimiko", "qwen"],
+        ] as const)
+          editor.models.update(Provider.ID.make("test"), Model.ID.make(id), (model) => {
+            model.family = Model.Family.make(family)
+          })
       })
       yield* Effect.forEach(OptimizePlugin.Plugins, (plugin) => plugin.effect(pluginHost), {
         discard: true,
@@ -101,13 +119,24 @@ describe("OptimizePlugin", () => {
         ["gpt-6-2-sol", PROMPT_GPT_6_2],
         ["openai-gpt-62-sol", PROMPT_GPT_6_2],
         ["gpt-6.2-astra", PROMPT_GPT_6_2],
+        ["gpt-6.1-astra", PROMPT_ASTRA],
+        ["gpt-astra-latest", PROMPT_ASTRA_6_3],
+        ["~openai/gpt-astra-latest", PROMPT_ASTRA_6_3],
+        ["gpt-6.3-astra", PROMPT_ASTRA_6_3],
+        ["gpt-6.4-astra", PROMPT_ASTRA_6_3],
+        ["gpt-7-astra", PROMPT_ASTRA_6_3],
+        ["openai/gpt-6-3-astra-fast", PROMPT_ASTRA_6_3],
+        ["gateway-gpt-63-astra", PROMPT_ASTRA_6_3],
         ["gpt-sol-latest", PROMPT_GPT_6_2],
         ["gpt-latest", PROMPT_GPT_6_2],
         ["gpt-6.3-sol", PROMPT_BASE],
         ["gpt-7", PROMPT_BASE],
         ["gemini-2.5-pro", fallback],
         ["claude-sonnet-4", appended],
-        ["kimi-k2", fallback],
+        ["kimi-k2", `${fallback}\n\n${SessionSystemPrompt.render(PROMPT_KIMI, [])}`],
+        ["k3.1-pro", `${fallback}\n\n${SessionSystemPrompt.render(PROMPT_KIMI, [])}`],
+        ["qwen/qwen3.8-27b-kimiko", fallback],
+        ["orca/orcacyber-k3.1-pro", fallback],
         ["trinity", PROMPT_TRINITY],
         ["meta/muse-spark-1.1", PROMPT_META.replaceAll("{{MODEL_NAME}}", "Muse Spark")],
         ["llama-3.3", fallback],
@@ -190,8 +219,8 @@ describe("OptimizePlugin", () => {
       const cases = [
         ["meta/muse-spark-preview", "Muse Spark Preview"],
         ["muse-spark-1.2", "Muse Spark 1.2"],
+        ["muse-spark-1.3", "Muse Spark 1.3"],
         ["meta/muse-glimmer-30b", "Muse Glimmer 30B"],
-        ["muse-glimmer-30b", "Muse Glimmer"],
       ] as const
       yield* catalog.transform((editor) => {
         for (const [id, name] of cases)
@@ -212,6 +241,122 @@ describe("OptimizePlugin", () => {
                   SessionSystemPrompt.render(PROMPT_META.replaceAll("{{MODEL_NAME}}", name), Object.keys(event.tools)),
                 )
                 expect(event.system[0]?.text).not.toContain("{{MODEL_NAME}}")
+                expect(event.system[0]?.text).not.toContain(PROMPT_META_EMBER.trimEnd())
+              }),
+            ),
+          )
+        },
+        { discard: true },
+      )
+    }),
+  )
+
+  it.effect("inserts the Muse Ember prompt after the opening line of the Meta prompt", () =>
+    Effect.gen(function* () {
+      const catalog = yield* Provider.Service
+      const hooks = yield* PluginHooks.Service
+      const pluginHost = yield* makeHost
+      const emberIDs = [
+        "muse-ember-1.1",
+        "meta/muse-ember-1.1",
+        "muse-ember-1.0",
+        "muse-ember-1-1",
+        "muse-ember-1.1-free",
+      ]
+      const otherIDs = ["muse-spark-1.3", "fireworks/ember-1", "ember-1", "gemini-2.5-pro"]
+      yield* catalog.transform((editor) => {
+        for (const id of [...emberIDs, ...otherIDs])
+          editor.models.update(Provider.ID.make("test"), Model.ID.make(id), () => {})
+      })
+      yield* Effect.forEach(OptimizePlugin.Plugins, (plugin) => plugin.effect(pluginHost), { discard: true })
+
+      const meta = (name: string | undefined) => PROMPT_META.replaceAll("{{MODEL_NAME}}", name ?? "")
+      const withEmber = (tools: string[], name: string | undefined) => {
+        const rendered = SessionSystemPrompt.render(meta(name), tools)
+        const ember = SessionSystemPrompt.render(PROMPT_META_EMBER, tools).trimEnd()
+        const newline = rendered.indexOf("\n")
+        if (newline === -1) return `${rendered}\n\n${ember}`
+        const head = rendered.slice(0, newline)
+        const tail = rendered.slice(newline + 1).replace(/^\n+/, "")
+        return tail ? `${head}\n\n${ember}\n\n${tail}` : `${head}\n\n${ember}`
+      }
+
+      yield* Effect.forEach(
+        emberIDs,
+        (id) => {
+          const event = context(id)
+          const tools = Object.keys(event.tools)
+          const expected = withEmber(tools, id)
+          return hooks.trigger("session", "context", event).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                expect(event.system[0]?.text).toBe(expected)
+                expect(OptimizePlugin.apply(fallback, { id, name: id }, tools)).toBe(expected)
+              }),
+            ),
+          )
+        },
+        { discard: true },
+      )
+
+      // Non-Ember Muse models get only meta.txt; non-Muse models (including non-Muse ember IDs) are untouched.
+      yield* Effect.forEach(
+        otherIDs,
+        (id) => {
+          const event = context(id)
+          const tools = Object.keys(event.tools)
+          const expected = id.includes("muse") ? SessionSystemPrompt.render(meta(id), tools) : fallback
+          return hooks.trigger("session", "context", event).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                expect(event.system[0]?.text).toBe(expected)
+                expect(OptimizePlugin.apply(fallback, { id, name: id }, tools)).toBe(expected)
+              }),
+            ),
+          )
+        },
+        { discard: true },
+      )
+    }),
+  )
+
+  it.effect("matches Kimi by models.dev family and falls back to the id only without one", () =>
+    Effect.gen(function* () {
+      const catalog = yield* Provider.Service
+      const hooks = yield* PluginHooks.Service
+      const pluginHost = yield* makeHost
+      // id, family, display name, and whether the model is Kimi
+      const cases = [
+        ["k3.1-pro", "kimi-pro", undefined, true],
+        ["nw-large", "kimi-pro", undefined, true],
+        ["kimi-latest", undefined, undefined, true],
+        ["kimi-k2", undefined, undefined, true],
+        ["custom-deployment", undefined, "Kimi Latest", true],
+        ["qwen/qwen3.8-27b-kimiko", "qwen", undefined, false],
+        ["orca/orcacyber-k3.1-pro", undefined, undefined, false],
+        ["krea/k3-edit", undefined, undefined, false],
+        ["gpt-5", "gpt", undefined, false],
+      ] as const
+      yield* catalog.transform((editor) => {
+        for (const [id, family, name] of cases)
+          editor.models.update(Provider.ID.make("test"), Model.ID.make(id), (model) => {
+            if (family) model.family = Model.Family.make(family)
+            if (name) model.name = name
+          })
+      })
+      yield* OptimizePlugin.KimiPlugin.effect(pluginHost)
+
+      yield* Effect.forEach(
+        cases,
+        ([id, , , kimi]) => {
+          const event = context(id)
+          const baseline = SessionSystemPrompt.render(fallback, Object.keys(event.tools))
+          return hooks.trigger("session", "context", event).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                const text = event.system[0]?.text ?? ""
+                expect(text.startsWith(baseline)).toBe(true)
+                expect(text.length > baseline.length).toBe(kimi)
               }),
             ),
           )

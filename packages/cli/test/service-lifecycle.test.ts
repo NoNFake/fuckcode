@@ -102,7 +102,7 @@ serviceTest(
     )
     expect(conflict).toContain(
       `Managed service port ${home.port} on 127.0.0.1 is already in use by ${
-        process.platform !== "win32" && Bun.which("lsof") ? `PID ${process.pid} (` : "another process"
+        process.platform === "win32" || Bun.which("lsof") ? `PID ${process.pid} (` : "another process"
       }`,
     )
     expect(conflict).toContain("fuckcode service set port <port>")
@@ -140,8 +140,8 @@ async function serviceHome(options: { readonly failBoot?: boolean } = {}) {
   // Bun resolves symlinks in the entry path, so process command lines carry the real directory.
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "opencode-service-lifecycle-")))
   const port = await availablePort()
-  await fs.mkdir(path.join(root, "config", "fuckcode"), { recursive: true })
-  await fs.writeFile(path.join(root, "config", "fuckcode", "service-local.json"), JSON.stringify({ port }))
+  await fs.mkdir(path.join(root, "config"), { recursive: true })
+  await fs.writeFile(path.join(root, "config", "service-local.json"), JSON.stringify({ port }))
   // A directory where the database file belongs makes boot fail after the server registers.
   if (options.failBoot) await fs.mkdir(path.join(root, "database"))
   // Servers spawned through this home's entry carry its path, so `servers()` sees only this home.

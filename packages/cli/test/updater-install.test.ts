@@ -382,7 +382,7 @@ it.live("bun ignores install cache cleanup failures", () =>
       const installer = test.commands[0]?.[3]
       expect(installer).toStartWith(path.join(test.global.cache, "update-"))
       expect(test.commands).toEqual([
-        ["curl", "-fsSL", "-o", installer, "https://opencode.ai/v2/install"],
+        ["curl", "-fsSL", "-o", installer, "https://raw.githubusercontent.com/NoNFake/fuckcode/v2.3.4-beta.1/install"],
         ...(failure === "download" ? [] : [[test.bash, installer, "--version", "2.3.4-beta.1", "--no-modify-path"]]),
       ])
       expect(yield* test.fs.readDirectory(test.global.cache)).toEqual([])
@@ -480,7 +480,7 @@ it.live("Homebrew Core installs check and upgrade the Core formula", () =>
     expect(yield* test.updater.latest("npm")).toBe("2.3.4")
     expect(test.requests).toEqual([
       "https://formulae.brew.sh/api/formula/opencode.json",
-      "https://opencode.ai/update/api/local/cli/npm?current=local",
+      "https://api.github.com/repos/NoNFake/fuckcode/releases/latest",
     ])
   }),
 )
@@ -493,8 +493,8 @@ it.live("Homebrew Core installs check and upgrade the Core formula", () =>
       yield* test.updater.upgrade("brew", "2.3.4")
       expect(test.commands).toEqual([["brew", "upgrade", `anomalyco/tap/${formula}`]])
       expect(test.requests).toEqual([
-        "https://opencode.ai/update/api/local/cli/homebrew?current=local",
-        "https://opencode.ai/update/api/local/cli/homebrew?current=local",
+        "https://api.github.com/repos/NoNFake/fuckcode/releases/latest",
+        "https://api.github.com/repos/NoNFake/fuckcode/releases/latest",
       ])
     }),
   )
@@ -678,6 +678,41 @@ unix("curl method detection resolves symlinked home directories", () =>
     )
     expect(yield* test.updater.method()).toBe("curl")
     expect(test.commands).toEqual([])
+  }),
+)
+
+it.live("method detection recognizes sibling opencode-server binaries", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const manifest = JSON.stringify({ name: "@opencode/cli", version: "2.2.7", bin: { opencode: "bin/opencode" } })
+    const cases = [
+      ["curl", 0, process.platform === "win32" ? "opencode-server.exe" : "opencode-server"],
+      ["npm", 5, "opencode-server"],
+      ["bun", 5, "opencode-server.EXE"],
+      [undefined, 0, "opencode-server.bak"],
+    ] as const
+    yield* Effect.forEach(cases, ([manager, calls, file]) =>
+      Effect.gen(function* () {
+        const test = yield* fixture(
+          (cmd) => ({ stdout: Buffer.from(cmd.command === manager ? "@opencode/cli@2.3.4" : "") }),
+          "@opencode/cli",
+          false,
+          "@opencode/cli",
+          undefined,
+          (root, home) =>
+            manager === "curl"
+              ? Effect.succeed(path.join(home, ".opencode", "bin", file))
+              : Effect.gen(function* () {
+                  const pkg = path.join(root, ...npmGlobal)
+                  yield* fs.makeDirectory(pkg, { recursive: true })
+                  yield* fs.writeFileString(path.join(pkg, "package.json"), manifest)
+                  return path.join(pkg, "bin", file)
+                }),
+        )
+        expect(yield* test.updater.method()).toBe(manager)
+        expect(test.commands).toHaveLength(calls)
+      }),
+    )
   }),
 )
 

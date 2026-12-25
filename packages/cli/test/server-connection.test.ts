@@ -129,28 +129,28 @@ test("global --server and --standalone flags parse in any position for server-co
 
   const url = "http://127.0.0.1:43210"
   const serverCases: ReadonlyArray<readonly [ReadonlyArray<string>, string]> = [
-    [["--server", url, "session", "list"], "opencode session list"],
-    [["session", "--server", url, "list"], "opencode session list"],
-    [["session", "list", "--server", url], "opencode session list"],
-    [["session", "--server", url, "delete", "ses_123"], "opencode session delete"],
-    [["--server", url, "plugin", "list"], "opencode plugin list"],
-    [["plugin", "--server", url, "list"], "opencode plugin list"],
-    [["plugin", "list", "--server", url], "opencode plugin list"],
-    [["plugin", "--server", url, "check"], "opencode plugin check"],
-    [["plugin", "--server", url, "update"], "opencode plugin update"],
-    [["--server", url, "mcp", "list"], "opencode mcp list"],
-    [["mcp", "--server", url, "list"], "opencode mcp list"],
-    [["mcp", "list", "--server", url], "opencode mcp list"],
-    [["mcp", "--server", url, "auth", "linear"], "opencode mcp auth"],
-    [["mcp", "--server", url, "logout", "linear"], "opencode mcp logout"],
-    [["auth", "--server", url, "list"], "opencode auth list"],
-    [["debug", "--server", url, "config"], "opencode debug config"],
-    [["debug", "--server", url, "agents"], "opencode debug agents"],
-    [["debug", "--server", url, "heap-dump"], "opencode debug heap-dump"],
-    [["--server", url, "models"], "opencode models"],
-    [["models", "--server", url], "opencode models"],
-    [["--server", url, "run", "hello"], "opencode run"],
-    [["run", "hello", "--server", url], "opencode run"],
+    [["--server", url, "session", "list"], "fuckcode session list"],
+    [["session", "--server", url, "list"], "fuckcode session list"],
+    [["session", "list", "--server", url], "fuckcode session list"],
+    [["session", "--server", url, "delete", "ses_123"], "fuckcode session delete"],
+    [["--server", url, "plugin", "list"], "fuckcode plugin list"],
+    [["plugin", "--server", url, "list"], "fuckcode plugin list"],
+    [["plugin", "list", "--server", url], "fuckcode plugin list"],
+    [["plugin", "--server", url, "check"], "fuckcode plugin check"],
+    [["plugin", "--server", url, "update"], "fuckcode plugin update"],
+    [["--server", url, "mcp", "list"], "fuckcode mcp list"],
+    [["mcp", "--server", url, "list"], "fuckcode mcp list"],
+    [["mcp", "list", "--server", url], "fuckcode mcp list"],
+    [["mcp", "--server", url, "auth", "linear"], "fuckcode mcp auth"],
+    [["mcp", "--server", url, "logout", "linear"], "fuckcode mcp logout"],
+    [["auth", "--server", url, "list"], "fuckcode auth list"],
+    [["debug", "--server", url, "config"], "fuckcode debug config"],
+    [["debug", "--server", url, "agents"], "fuckcode debug agents"],
+    [["debug", "--server", url, "heap-dump"], "fuckcode debug heap-dump"],
+    [["--server", url, "models"], "fuckcode models"],
+    [["models", "--server", url], "fuckcode models"],
+    [["--server", url, "run", "hello"], "fuckcode run"],
+    [["run", "hello", "--server", url], "fuckcode run"],
   ]
 
   for (const [args, expectedPath] of serverCases) {
@@ -161,7 +161,7 @@ test("global --server and --standalone flags parse in any position for server-co
 
   captured.length = 0
   await runArgs(["session", "--standalone", "list"])
-  expect(captured).toEqual([{ path: "opencode session list", server: undefined, standalone: true }])
+  expect(captured).toEqual([{ path: "fuckcode session list", server: undefined, standalone: true }])
 
   const inferred = [
     ["example.com", "https://example.com"],
@@ -174,7 +174,7 @@ test("global --server and --standalone flags parse in any position for server-co
   for (const [server, expected] of inferred) {
     captured.length = 0
     await runArgs(["--server", server, "session", "list"])
-    expect(captured).toEqual([{ path: "opencode session list", server: expected, standalone: false }])
+    expect(captured).toEqual([{ path: "fuckcode session list", server: expected, standalone: false }])
   }
 
   for (const server of ["ftp://example.com", "exa mple.com"]) {
@@ -236,7 +236,7 @@ test("local config commands do not start or require a server", async () => {
         },
       },
     })
-    expect(await Bun.file(path.join(root, "state", "opencode", ServiceConfig.filename())).exists()).toBe(false)
+    expect(await Bun.file(path.join(root, "state", "fuckcode", ServiceConfig.filename())).exists()).toBe(false)
   } finally {
     await fs.rm(root, { recursive: true, force: true })
   }
